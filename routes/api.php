@@ -501,6 +501,7 @@ Route::prefix('v1/payment/duitku')->group(function () {
     Route::post('/callback', [DuitkuPaymentController::class, 'handleCallback']);
     Route::get('/return', [DuitkuPaymentController::class, 'handleReturn']);
     Route::get('/check-status/{orderNumber}', [DuitkuPaymentController::class, 'checkStatus']);
+    Route::post('/simulate-sandbox-pay/{orderNumber}', [DuitkuPaymentController::class, 'simulateSandboxPay']);
 });
 
 // ==========================================

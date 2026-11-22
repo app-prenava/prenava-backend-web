@@ -59,7 +59,7 @@ class ShopOrderController extends Controller
         $shippingMethod = $request->input('shipping_method', 'COD_PMB');
         $pickupLocation = $request->input('pickup_location', 'PMB / Posyandu Terdekat');
         $notes          = $request->input('notes');
-        $paymentMethod  = $request->input('payment_method', 'NQ');
+        $paymentMethod  = $request->input('payment_method', 'SP');
 
         // 1. Ambil data produk
         $product = ShopProduct::find($productId);

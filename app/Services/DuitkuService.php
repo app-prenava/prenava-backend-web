@@ -96,7 +96,7 @@ class DuitkuService
      * @param string $customerName Nama pembeli
      * @param string $customerEmail Email pembeli
      * @param string $customerPhone Nomor HP pembeli
-     * @param string $paymentMethod Kode metode bayar ('NQ' = Nobu QRIS, 'SP' = ShopeePay)
+     * @param string $paymentMethod Kode metode bayar ('SP' = ShopeePay QRIS, 'NQ' = Nobu QRIS)
      * @return array
      */
     public function createInvoice(
@@ -106,7 +106,7 @@ class DuitkuService
         string $customerName = 'Pelanggan Prenava',
         string $customerEmail = 'support@prenava.id',
         string $customerPhone = '081234567890',
-        string $paymentMethod = 'NQ'
+        string $paymentMethod = 'SP'
     ): array {
         $signature = $this->generateInquirySignature($merchantOrderId, $paymentAmount);
 

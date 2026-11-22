@@ -203,4 +203,88 @@ class DuitkuPaymentController extends Controller
             ],
         ]);
     }
+
+    /**
+     * POST /api/v1/payment/duitku/simulate-sandbox-pay/{orderNumber}
+     * Endpoint bantuan khusus pengembangan & sandbox untuk memicu simulasi pembayaran sukses secara lokal
+     */
+    public function simulateSandboxPay(Request $request, string $orderNumber): JsonResponse
+    {
+        [$uid] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+
+        $order = ShopOrder::with('payment')
+            ->where('order_number', $orderNumber)
+            ->first();
+
+        if (!$order) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan tidak ditemukan.'], 404);
+        }
+
+        if ($order->status !== ShopOrder::STATUS_PENDING_PAYMENT) {
+            return response()->json([
+                'status'  => 'success',
+                'message' => 'Pesanan ini sudah diproses pembayarannya sebelumnya.',
+                'data'    => [
+                    'order_number'  => $order->order_number,
+                    'status'        => $order->status,
+                    'handshake_pin' => ((int)$order->buyer_id === (int)$uid) ? $order->handshake_pin : null,
+                ],
+            ]);
+        }
+
+        try {
+            DB::beginTransaction();
+
+            if ($order->payment) {
+                $order->payment->update([
+                    'status'            => ShopOrderPayment::STATUS_SUCCESS,
+                    'paid_at'           => now(),
+                    'payment_reference' => 'SANDBOX-SIM-' . strtoupper(bin2hex(random_bytes(4))),
+                ]);
+            }
+
+            $order->update(['status' => ShopOrder::STATUS_READY_FOR_PICKUP]);
+
+            $sellerWallet = Wallet::firstOrCreate(
+                ['user_id' => $order->seller_id],
+                [
+                    'wallet_ad'         => 0,
+                    'wallet_dinkes'     => 0,
+                    'balance_available' => 0,
+                    'balance_pending'   => 0,
+                ]
+            );
+
+            $escrowAmount = (float) $order->total_products_amount;
+            $sellerWallet->holdEscrow($escrowAmount);
+
+            WalletTransaction::create([
+                'wallet_id'        => $sellerWallet->id,
+                'user_id'          => $order->seller_id,
+                'order_id'         => $order->id,
+                'transaction_type' => WalletTransaction::TYPE_ESCROW_HOLD,
+                'amount'           => $escrowAmount,
+                'balance_before'   => $sellerWallet->balance_available,
+                'balance_after'    => $sellerWallet->balance_available,
+                'description'      => 'Penahanan dana rekber pesanan #' . $order->order_number . ' (Simulasi Sandbox)',
+            ]);
+
+            DB::commit();
+
+            return response()->json([
+                'status'  => 'success',
+                'message' => 'Simulasi pembayaran sandbox berhasil. Dana telah ditahan di Rekber Prenava.',
+                'data'    => [
+                    'order_number'  => $order->order_number,
+                    'status'        => ShopOrder::STATUS_READY_FOR_PICKUP,
+                    'handshake_pin' => ((int)$order->buyer_id === (int)$uid) ? $order->handshake_pin : null,
+                ],
+            ]);
+
+        } catch (Exception $e) {
+            DB::rollBack();
+            Log::error('simulateSandboxPay error: ' . $e->getMessage());
+            return response()->json(['status' => 'error', 'message' => 'Gagal memproses simulasi: ' . $e->getMessage()], 500);
+        }
+    }
 }
