@@ -60,6 +60,7 @@ use App\Http\Controllers\InsentifController;
 use App\Http\Controllers\ShopOrderController;
 use App\Http\Controllers\DuitkuPaymentController;
 use App\Http\Controllers\WalletWithdrawalController;
+use App\Http\Controllers\ScreeningController;
 
 use Illuminate\Support\Facades\Route;
 
@@ -484,6 +485,12 @@ Route::prefix('user')->middleware(['auth:api'])->group(function () {
 
     // Meal Plan (AI Generated)
     Route::post('/meal-plan/generate', [MealPlanController::class, 'generateMealPlan']);
+
+    // Personalization Screening
+    Route::get('/screening/questions', [ScreeningController::class, 'questions']);
+    Route::post('/screening/submit', [ScreeningController::class, 'submit']);
+    Route::get('/screening/latest', [ScreeningController::class, 'latest']);
+    Route::get('/screening/history', [ScreeningController::class, 'history']);
 });
 
 // ==========================================

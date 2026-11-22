@@ -118,6 +118,8 @@ class DatabaseSeeder extends Seeder
             SubscriptionPlanSeeder::class,
             BannerSeeder::class,
             CatatanIbuSeeder::class,
+            ScreeningQuestionSeeder::class,
+            ScreeningCategorySeeder::class,
             DailyTaskSeeder::class,
             BadgeSeeder::class,
             DataMlSportSeeder::class,
