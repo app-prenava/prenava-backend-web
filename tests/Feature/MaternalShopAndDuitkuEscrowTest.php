@@ -57,6 +57,8 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
             'category'          => 'Trimester 2',
             'is_active'         => true,
             'token_version'     => 1,
+            'auth_provider'     => 'google',
+            'google_id'         => 'google-seller-' . $uniq,
             'email_verified_at' => now(),
         ]);
         $this->sellerToken = $this->issueToken($this->seller);
@@ -78,6 +80,8 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
             'category'          => 'Trimester 3',
             'is_active'         => true,
             'token_version'     => 1,
+            'auth_provider'     => 'google',
+            'google_id'         => 'google-buyer-' . $uniq,
             'email_verified_at' => now(),
         ]);
         $this->buyerToken = $this->issueToken($this->buyer);
@@ -98,6 +102,8 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
             'role'              => 'admin',
             'is_active'         => true,
             'token_version'     => 1,
+            'auth_provider'     => 'google',
+            'google_id'         => 'google-admin-' . $uniq,
             'email_verified_at' => now(),
         ]);
         $this->adminToken = $this->issueToken($this->admin);
@@ -323,5 +329,33 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
         // Saldo aktif seller harus kembali menjadi Rp 50.000
         $sellerWallet->refresh();
         $this->assertEquals(50000.00, (float)$sellerWallet->balance_available);
+    }
+
+    public function test_rejects_unverified_non_google_user_from_checkout(): void
+    {
+        $unverifiedUser = User::create([
+            'name'              => 'Unverified User',
+            'email'             => 'unverified_' . uniqid() . '@prenava.test',
+            'password'          => bcrypt('password123'),
+            'role'              => 'ibu_hamil',
+            'is_active'         => true,
+            'token_version'     => 1,
+            'auth_provider'     => 'email',
+            'google_id'         => null,
+            'email_verified_at' => now(),
+        ]);
+        $token = $this->issueToken($unverifiedUser);
+
+        $response = $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->postJson('/api/v1/shop/orders/checkout', [
+                'product_id' => $this->product->product_id,
+                'quantity'   => 1,
+            ]);
+
+        $response->assertStatus(403)
+            ->assertJson([
+                'status'                       => 'error',
+                'requires_google_verification' => true,
+            ]);
     }
 }

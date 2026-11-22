@@ -85,6 +85,15 @@ class ShopOrderController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Pengguna pembeli tidak ditemukan.'], 404);
         }
 
+        // Verifikasi Tingkat 2 (Opsi A: Wajib Terverifikasi Akun Google untuk Transaksi C2C)
+        if (!$buyer->isGoogleVerified()) {
+            return response()->json([
+                'status'                       => 'error',
+                'message'                      => 'Untuk keamanan komunitas ibu hamil, Anda harus menautkan akun dengan Google terlebih dahulu sebelum dapat melakukan transaksi pembelian.',
+                'requires_google_verification' => true,
+            ], 403);
+        }
+
         // 2. Kalkulasi biaya
         $price = (float) $product->price;
         $totalProductsAmount = $price * $quantity;

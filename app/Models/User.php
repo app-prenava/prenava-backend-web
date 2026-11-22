@@ -367,4 +367,12 @@ class User extends Authenticatable implements JWTSubject
     {
         return $this->hasMany(WalletWithdrawal::class, 'user_id', 'user_id');
     }
+
+    /**
+     * Memeriksa apakah pengguna telah terverifikasi dengan Google (Tingkat 2 Jual Beli)
+     */
+    public function isGoogleVerified(): bool
+    {
+        return $this->auth_provider === 'google' || !empty($this->google_id);
+    }
 }

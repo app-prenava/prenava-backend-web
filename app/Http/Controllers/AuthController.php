@@ -24,11 +24,12 @@ class AuthController extends Controller
     private function issueToken(User $user): string
     {
         $claims = [
-            'uid'   => $user->user_id,
-            'role'  => $user->role,
-            'name'  => $user->name,
-            'email' => $user->email,
-            'tv'    => (int) $user->token_version,
+            'uid'             => $user->user_id,
+            'role'            => $user->role,
+            'name'            => $user->name,
+            'email'           => $user->email,
+            'tv'              => (int) $user->token_version,
+            'google_verified' => $user->isGoogleVerified(),
         ];
 
         $ttlMap   = config('auth_tokens.ttl_seconds');
@@ -199,10 +200,12 @@ class AuthController extends Controller
         return response()->json([
             'status' => 'success',
             'user'   => [
-                'user_id' => $user->user_id,
-                'name'    => $user->name,
-                'email'   => $user->email,
-                'role'    => $user->role,
+                'user_id'            => $user->user_id,
+                'name'               => $user->name,
+                'email'              => $user->email,
+                'role'               => $user->role,
+                'auth_provider'      => $user->auth_provider,
+                'is_google_verified' => $user->isGoogleVerified(),
             ],
             'authorization' => [
                 'token'      => $token,
@@ -330,10 +333,12 @@ class AuthController extends Controller
         return response()->json([
             'status' => 'success',
             'user'   => [
-                'user_id' => $user->user_id,
-                'name'    => $user->name,
-                'email'   => $user->email,
-                'role'    => $user->role,
+                'user_id'            => $user->user_id,
+                'name'               => $user->name,
+                'email'              => $user->email,
+                'role'               => $user->role,
+                'auth_provider'      => $user->auth_provider,
+                'is_google_verified' => $user->isGoogleVerified(),
             ],
             'authorization' => [
                 'token'      => $token,
@@ -346,7 +351,10 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         [$uid, $role] = \App\Support\AuthToken::ensureActiveAndFreshOrFail($request);
-        $user = User::select('user_id','name','email','role')->find($uid);
+        $user = User::select('user_id','name','email','role','auth_provider','google_id')->find($uid);
+        if ($user) {
+            $user->is_google_verified = $user->isGoogleVerified();
+        }
 
         return response()->json($user);
     }
@@ -424,10 +432,12 @@ class AuthController extends Controller
     private function userPayload(User $user): array
     {
         return [
-            'user_id' => $user->user_id,
-            'name'    => $user->name,
-            'email'   => $user->email,
-            'role'    => $user->role,
+            'user_id'            => $user->user_id,
+            'name'               => $user->name,
+            'email'              => $user->email,
+            'role'               => $user->role,
+            'auth_provider'      => $user->auth_provider,
+            'is_google_verified' => $user->isGoogleVerified(),
         ];
     }
 }

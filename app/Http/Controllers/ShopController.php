@@ -7,6 +7,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use App\Models\User;
 use App\Support\AuthToken;
 use App\Helpers\ShopLog;
 
@@ -119,6 +120,16 @@ class ShopController extends Controller
     public function create(Request $request): JsonResponse
     {
         [$uid, $role] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+
+        // Verifikasi Tingkat 2 (Opsi A: Wajib Terverifikasi Akun Google untuk Transaksi C2C)
+        $user = User::find($uid);
+        if (!$user || !$user->isGoogleVerified()) {
+            return response()->json([
+                'status'                       => 'error',
+                'message'                      => 'Untuk keamanan komunitas ibu hamil, Anda harus menautkan akun dengan Google terlebih dahulu sebelum dapat menjual barang.',
+                'requires_google_verification' => true,
+            ], 403);
+        }
 
         $messages = [
             'photo.image' => self::MSG_PHOTO_INVALID,

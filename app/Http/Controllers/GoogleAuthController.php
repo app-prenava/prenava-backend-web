@@ -114,11 +114,13 @@ class GoogleAuthController extends Controller
         return response()->json([
             'status' => 'success',
             'user'   => [
-                'user_id' => $user->user_id,
-                'name'    => $user->name,
-                'email'   => $user->email,
-                'role'    => $user->role,
-                'photo'   => $user->userProfile?->photo ?? $picture,
+                'user_id'            => $user->user_id,
+                'name'               => $user->name,
+                'email'              => $user->email,
+                'role'               => $user->role,
+                'auth_provider'      => $user->auth_provider,
+                'is_google_verified' => true,
+                'photo'              => $user->userProfile?->photo ?? $picture,
             ],
             'authorization' => [
                 'token'      => $token,
@@ -184,5 +186,94 @@ class GoogleAuthController extends Controller
         $ttlMinutes = ($ttlSec && $ttlSec > 0) ? (int) ($ttlSec / 60) : (30 * 24 * 60);
         $factory->setTTL($ttlMinutes);
         return JWTAuth::claims($claims)->fromUser($user);
+    }
+
+    /**
+     * Tautkan akun pengguna yang sedang login ke akun Google
+     */
+    public function linkGoogle(Request $request): JsonResponse
+    {
+        [$uid] = \App\Support\AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin', 'bidan', 'dinkes']);
+
+        $v = Validator::make($request->all(), [
+            'id_token' => ['required', 'string'],
+        ]);
+
+        if ($v->fails()) {
+            return response()->json($v->errors(), 422);
+        }
+
+        $googleUser = $this->verifyGoogleToken($request->id_token);
+        if (!$googleUser) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Token Google tidak valid.',
+            ], 401);
+        }
+
+        $googleId = $googleUser['sub'];
+        $user = User::find($uid);
+        if (!$user) {
+            return response()->json(['status' => 'error', 'message' => 'Pengguna tidak ditemukan.'], 404);
+        }
+
+        $existing = User::where('google_id', $googleId)->where('user_id', '!=', $uid)->first();
+        if ($existing) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Akun Google ini sudah terhubung ke akun Prenava lain.',
+            ], 400);
+        }
+
+        $user->update([
+            'google_id'         => $googleId,
+            'auth_provider'     => 'google',
+            'email_verified_at' => $user->email_verified_at ?? now(),
+        ]);
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'Akun berhasil ditautkan dengan Google.',
+            'user'    => [
+                'user_id'            => $user->user_id,
+                'name'               => $user->name,
+                'email'              => $user->email,
+                'role'               => $user->role,
+                'auth_provider'      => 'google',
+                'is_google_verified' => true,
+            ],
+        ]);
+    }
+
+    /**
+     * Helper khusus development / sandbox: Simulasi penautan akun ke Google
+     */
+    public function simulateGoogleLink(Request $request): JsonResponse
+    {
+        [$uid] = \App\Support\AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin', 'bidan', 'dinkes']);
+        $user = User::find($uid);
+
+        if (!$user) {
+            return response()->json(['status' => 'error', 'message' => 'Pengguna tidak ditemukan.'], 404);
+        }
+
+        $user->update([
+            'google_id'         => 'google-simulated-' . $user->user_id,
+            'auth_provider'     => 'google',
+            'email_verified_at' => $user->email_verified_at ?? now(),
+        ]);
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'Akun berhasil ditautkan dengan Google (Simulasi Sandbox).',
+            'user'    => [
+                'user_id'            => $user->user_id,
+                'name'               => $user->name,
+                'email'              => $user->email,
+                'role'               => $user->role,
+                'auth_provider'      => 'google',
+                'is_google_verified' => true,
+            ],
+        ]);
     }
 }

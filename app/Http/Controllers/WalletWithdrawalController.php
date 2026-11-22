@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use App\Models\Wallet;
 use App\Models\WalletWithdrawal;
+use App\Models\User;
 use App\Support\AuthToken;
 use Exception;
 
@@ -75,6 +76,16 @@ class WalletWithdrawalController extends Controller
                 'message' => $validator->errors()->first(),
                 'errors'  => $validator->errors(),
             ], 422);
+        }
+
+        // Verifikasi Tingkat 2 (Opsi A: Wajib Terverifikasi Akun Google untuk Penarikan Saldo)
+        $user = User::find($uid);
+        if (!$user || !$user->isGoogleVerified()) {
+            return response()->json([
+                'status'                       => 'error',
+                'message'                      => 'Penarikan saldo dompet hanya dapat dilakukan oleh akun yang telah terverifikasi dengan Google.',
+                'requires_google_verification' => true,
+            ], 403);
         }
 
         $amount        = (float) $request->input('amount');

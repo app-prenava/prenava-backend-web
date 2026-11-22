@@ -104,6 +104,8 @@ Route::prefix('auth')->group(function () {
         Route::post('logout', [AuthController::class, 'logout']);
         Route::post('refresh', [AuthController::class, 'refresh']);
         Route::get('me', [AuthController::class, 'me']);
+        Route::post('link-google', [\App\Http\Controllers\GoogleAuthController::class, 'linkGoogle']);
+        Route::post('simulate-google-link', [\App\Http\Controllers\GoogleAuthController::class, 'simulateGoogleLink']);
     });
     
     Route::put('change-password', [AuthController::class, 'change']);
