@@ -27,6 +27,7 @@ class ShopOrder extends Model
         'handshake_verified_at',
         'notes',
         'status',
+        'expires_at',
     ];
 
     protected $casts = [
@@ -34,6 +35,7 @@ class ShopOrder extends Model
         'platform_fee'          => 'decimal:2',
         'total_amount'          => 'decimal:2',
         'handshake_verified_at' => 'datetime',
+        'expires_at'            => 'datetime',
     ];
 
     public const STATUS_PENDING_PAYMENT  = 'PENDING_PAYMENT';
@@ -42,6 +44,12 @@ class ShopOrder extends Model
     public const STATUS_COMPLETED        = 'COMPLETED';
     public const STATUS_CANCELLED        = 'CANCELLED';
     public const STATUS_EXPIRED          = 'EXPIRED';
+
+    public function isExpired(): bool
+    {
+        return $this->status === self::STATUS_EXPIRED || 
+            ($this->status === self::STATUS_PENDING_PAYMENT && $this->expires_at && $this->expires_at->isPast());
+    }
 
     public function buyer(): BelongsTo
     {

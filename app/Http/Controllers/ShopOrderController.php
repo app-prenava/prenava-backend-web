@@ -13,6 +13,7 @@ use App\Models\ShopOrderPayment;
 use App\Models\Wallet;
 use App\Models\User;
 use App\Services\DuitkuService;
+use App\Services\ShopOrderStockService;
 use App\Support\AuthToken;
 use Exception;
 
@@ -61,24 +62,23 @@ class ShopOrderController extends Controller
         $notes          = $request->input('notes');
         $paymentMethod  = $request->input('payment_method', 'SP');
 
-        // 1. Ambil data produk
-        $product = ShopProduct::find($productId);
-        if (!$product) {
-            return response()->json(['status' => 'error', 'message' => 'Produk tidak ditemukan.'], 404);
+        // 1. Anti-Hoarding Check: Maksimal 2 pesanan PENDING_PAYMENT yang masih aktif
+        $activePendingCount = ShopOrder::where('buyer_id', $uid)
+            ->where('status', ShopOrder::STATUS_PENDING_PAYMENT)
+            ->where(function ($q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+            })
+            ->count();
+
+        if ($activePendingCount >= 2) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Anda memiliki 2 pesanan yang belum diselesaikan. Harap selesaikan pembayaran atau batalkan pesanan sebelumnya terlebih dahulu.',
+            ], 400);
         }
 
-        if ($product->status !== 'ACTIVE') {
-            return response()->json(['status' => 'error', 'message' => 'Produk ini sedang tidak tersedia atau sudah terjual.'], 400);
-        }
-
-        if ($product->stock < $quantity) {
-            return response()->json(['status' => 'error', 'message' => 'Stok produk tidak mencukupi (tersisa ' . $product->stock . ').'], 400);
-        }
-
-        // Cek anti fraud: tidak boleh membeli produk milik sendiri
-        if ((int)$product->user_id === (int)$uid) {
-            return response()->json(['status' => 'error', 'message' => 'Anda tidak dapat membeli produk yang Anda pasang sendiri.'], 400);
-        }
+        // 2. On-demand lazy release: lepaskan pesanan kedaluwarsa untuk produk ini jika ada
+        ShopOrderStockService::releaseExpiredOrders($productId);
 
         $buyer = User::find($uid);
         if (!$buyer) {
@@ -94,37 +94,69 @@ class ShopOrderController extends Controller
             ], 403);
         }
 
-        // 2. Kalkulasi biaya
-        $price = (float) $product->price;
-        $totalProductsAmount = $price * $quantity;
-        $platformFee = 1500.00;
-        $totalAmount = $totalProductsAmount + $platformFee;
-
-        $orderNumber = ShopOrder::generateOrderNumber();
-        $handshakePin = ShopOrder::generateHandshakePin();
-
-        // 3. Request invoice QRIS ke Duitku
-        $buyerPhone = $buyer->userProfile->phone ?? '081234567890';
-        $duitkuRes = $this->duitkuService->createInvoice(
-            merchantOrderId: $orderNumber,
-            paymentAmount: (int) $totalAmount,
-            productDetails: $product->product_name . ' (' . $quantity . ' pcs)',
-            customerName: $buyer->name ?? 'Bunda Prenava',
-            customerEmail: $buyer->email ?? 'support@prenava.id',
-            customerPhone: $buyerPhone,
-            paymentMethod: $paymentMethod
-        );
-
-        if (!$duitkuRes['success']) {
-            return response()->json([
-                'status'  => 'error',
-                'message' => $duitkuRes['message'] ?? 'Gagal membuat tagihan pembayaran.',
-            ], 400);
-        }
-
-        // 4. Simpan order ke database secara atomik
+        // 3. Pessimistic Lock & Atomic Stock Check di dalam Transaksi Database
         try {
             DB::beginTransaction();
+
+            $product = ShopProduct::where('product_id', $productId)->lockForUpdate()->first();
+            if (!$product) {
+                DB::rollBack();
+                return response()->json(['status' => 'error', 'message' => 'Produk tidak ditemukan.'], 404);
+            }
+
+            // Cek anti fraud: tidak boleh membeli produk milik sendiri
+            if ((int)$product->user_id === (int)$uid) {
+                DB::rollBack();
+                return response()->json(['status' => 'error', 'message' => 'Anda tidak dapat membeli produk yang Anda pasang sendiri.'], 400);
+            }
+
+            if ($product->status !== 'ACTIVE' || (int)$product->stock <= 0) {
+                DB::rollBack();
+                return response()->json(['status' => 'error', 'message' => 'Maaf, produk ini sedang tidak tersedia atau sudah habis terjual.'], 400);
+            }
+
+            if ((int)$product->stock < $quantity) {
+                DB::rollBack();
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Stok produk tidak mencukupi (tersisa ' . $product->stock . ' unit). Sebagian stok mungkin sedang dalam proses pembayaran oleh pembeli lain.',
+                ], 400);
+            }
+
+            // 4. Kalkulasi biaya
+            $price = (float) $product->price;
+            $totalProductsAmount = $price * $quantity;
+            $platformFee = 1500.00;
+            $totalAmount = $totalProductsAmount + $platformFee;
+
+            $orderNumber = ShopOrder::generateOrderNumber();
+            $handshakePin = ShopOrder::generateHandshakePin();
+
+            // 5. Potong stok langsung untuk reservasi
+            $product->decrement('stock', $quantity);
+            if ((int)$product->stock <= 0) {
+                $product->update(['status' => 'SOLD_OUT']);
+            }
+
+            // 6. Request invoice QRIS ke Duitku
+            $buyerPhone = $buyer->userProfile->phone ?? '081234567890';
+            $duitkuRes = $this->duitkuService->createInvoice(
+                merchantOrderId: $orderNumber,
+                paymentAmount: (int) $totalAmount,
+                productDetails: $product->product_name . ' (' . $quantity . ' pcs)',
+                customerName: $buyer->name ?? 'Bunda Prenava',
+                customerEmail: $buyer->email ?? 'support@prenava.id',
+                customerPhone: $buyerPhone,
+                paymentMethod: $paymentMethod
+            );
+
+            if (!$duitkuRes['success']) {
+                DB::rollBack();
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => $duitkuRes['message'] ?? 'Gagal membuat tagihan pembayaran.',
+                ], 400);
+            }
 
             $order = ShopOrder::create([
                 'order_number'          => $orderNumber,
@@ -138,6 +170,7 @@ class ShopOrderController extends Controller
                 'handshake_pin'         => $handshakePin,
                 'notes'                 => $notes,
                 'status'                => ShopOrder::STATUS_PENDING_PAYMENT,
+                'expires_at'            => now()->addMinutes(15),
             ]);
 
             $orderItem = ShopOrderItem::create([
@@ -163,12 +196,6 @@ class ShopOrderController extends Controller
                 'raw_response'      => $duitkuRes['raw_response'] ?? null,
             ]);
 
-            // Kurangi stok produk
-            $product->decrement('stock', $quantity);
-            if ($product->stock <= 0) {
-                $product->update(['status' => 'SOLD_OUT']);
-            }
-
             DB::commit();
 
             return response()->json([
@@ -184,6 +211,7 @@ class ShopOrderController extends Controller
                     'pickup_location'       => $order->pickup_location,
                     'handshake_pin'         => $order->handshake_pin,
                     'status'                => $order->status,
+                    'expires_at'            => $order->expires_at ? $order->expires_at->toIso8601String() : null,
                     'payment'               => [
                         'merchant_order_id' => $payment->merchant_order_id,
                         'payment_method'    => $payment->payment_method,

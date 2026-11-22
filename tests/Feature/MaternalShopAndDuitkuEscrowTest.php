@@ -358,4 +358,146 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
                 'requires_google_verification' => true,
             ]);
     }
+
+    public function test_multi_quantity_checkout_decrements_stock_and_transitions_to_sold_out(): void
+    {
+        // Setup produk multi-stok (misal: 3 kotak susu hamil)
+        $multiProduct = ShopProduct::create([
+            'user_id'          => $this->seller->user_id,
+            'product_name'     => 'Susu Ibu Hamil Prenagen Lactamom 400g',
+            'category'         => 'Nutrisi & Suplemen',
+            'description'      => 'Susu bernutrisi tinggi untuk ibu hamil',
+            'price'            => 45000,
+            'stock'            => 3,
+            'status'           => 'ACTIVE',
+            'shipping_methods' => 'COD_PMB,COD_POSYANDU',
+            'url'              => 'https://prenava.id/product/milk-400g',
+            'photo'            => 'shop/milk.png',
+        ]);
+
+        // 1. Pembeli checkout 2 unit
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', [
+                'product_id' => $multiProduct->product_id,
+                'quantity'   => 2,
+            ]);
+
+        $response->assertStatus(201);
+        $multiProduct->refresh();
+        $this->assertEquals(1, $multiProduct->stock);
+        $this->assertEquals('ACTIVE', $multiProduct->status);
+
+        // 2. Pembeli checkout sisa 1 unit -> stok habis, status SOLD_OUT
+        $response2 = $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', [
+                'product_id' => $multiProduct->product_id,
+                'quantity'   => 1,
+            ]);
+
+        $response2->assertStatus(201);
+        $multiProduct->refresh();
+        $this->assertEquals(0, $multiProduct->stock);
+        $this->assertEquals('SOLD_OUT', $multiProduct->status);
+    }
+
+    public function test_insufficient_stock_rejects_checkout(): void
+    {
+        $singleProduct = ShopProduct::create([
+            'user_id'          => $this->seller->user_id,
+            'product_name'     => 'Bantal Hamil Single Unit',
+            'category'         => 'Perlengkapan Hamil',
+            'price'            => 100000,
+            'stock'            => 1,
+            'status'           => 'ACTIVE',
+            'shipping_methods' => 'COD_PMB',
+            'url'              => 'https://prenava.id/product/pillow',
+            'photo'            => 'shop/pillow.png',
+        ]);
+
+        // Pembeli ingin beli 2 unit padahal stok cuma 1
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', [
+                'product_id' => $singleProduct->product_id,
+                'quantity'   => 2,
+            ]);
+
+        $response->assertStatus(400)
+            ->assertJson([
+                'status' => 'error',
+            ]);
+    }
+
+    public function test_anti_hoarding_guard_blocks_third_unpaid_order(): void
+    {
+        $productA = ShopProduct::create([
+            'user_id'          => $this->seller->user_id,
+            'product_name'     => 'Item A',
+            'price'            => 20000,
+            'stock'            => 5,
+            'status'           => 'ACTIVE',
+            'shipping_methods' => 'COD_PMB',
+            'url'              => 'https://prenava.id/product/a',
+        ]);
+
+        // Buat 2 pesanan pending aktif
+        $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', ['product_id' => $productA->product_id, 'quantity' => 1])
+            ->assertStatus(201);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', ['product_id' => $productA->product_id, 'quantity' => 1])
+            ->assertStatus(201);
+
+        // Pesanan ke-3 ditolak oleh guard anti-hoarding
+        $response = $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', ['product_id' => $productA->product_id, 'quantity' => 1]);
+
+        $response->assertStatus(400)
+            ->assertJsonFragment([
+                'message' => 'Anda memiliki 2 pesanan yang belum diselesaikan. Harap selesaikan pembayaran atau batalkan pesanan sebelumnya terlebih dahulu.',
+            ]);
+    }
+
+    public function test_auto_release_expired_orders_restores_stock(): void
+    {
+        $product = ShopProduct::create([
+            'user_id'          => $this->seller->user_id,
+            'product_name'     => 'Buku KIA Eksklusif',
+            'price'            => 35000,
+            'stock'            => 1,
+            'status'           => 'ACTIVE',
+            'shipping_methods' => 'COD_PMB',
+            'url'              => 'https://prenava.id/product/kia',
+        ]);
+
+        // Checkout 1 unit -> stok menjadi 0, status SOLD_OUT
+        $res = $this->withHeader('Authorization', 'Bearer ' . $this->buyerToken)
+            ->postJson('/api/v1/shop/orders/checkout', [
+                'product_id' => $product->product_id,
+                'quantity'   => 1,
+            ]);
+        $res->assertStatus(201);
+
+        $product->refresh();
+        $this->assertEquals(0, $product->stock);
+        $this->assertEquals('SOLD_OUT', $product->status);
+
+        $orderId = $res->json('data.order_id');
+        $order = ShopOrder::find($orderId);
+
+        // Simulasikan waktu melewati batas 15 menit
+        $order->update(['expires_at' => now()->subMinutes(1)]);
+
+        // Jalankan artisan command release expired orders
+        $this->artisan('shop:release-expired-orders')
+            ->assertExitCode(0);
+
+        // Cek pesanan menjadi EXPIRED dan stok kembali menjadi 1, status ACTIVE
+        $order->refresh();
+        $this->assertEquals(ShopOrder::STATUS_EXPIRED, $order->status);
+
+        $product->refresh();
+        $this->assertEquals(1, $product->stock);
+        $this->assertEquals('ACTIVE', $product->status);
+    }
 }

@@ -43,7 +43,16 @@ class ShopController extends Controller
             $page = 1;
         }
 
-        $query = DB::table('shop')->orderByDesc('product_id');
+        $query = DB::table('shop')
+            ->where(function ($q) {
+                $q->where('status', '!=', 'SOLD_OUT')
+                  ->orWhereNull('status');
+            })
+            ->where(function ($q) {
+                $q->where('stock', '>', 0)
+                  ->orWhereNull('stock');
+            })
+            ->orderByDesc('product_id');
 
         $total = $query->count();
         $result = $query
@@ -145,6 +154,7 @@ class ShopController extends Controller
             'description'  => ['nullable', 'string'],
             'url'          => ['required', 'url', 'max:2048'],
             'photo'        => ['nullable'],
+            'stock'        => ['nullable', 'integer', 'min:1'],
         ], $messages);
 
         if ($v->fails()) {
@@ -161,6 +171,7 @@ class ShopController extends Controller
         }
 
         $priceFormatted = $this->formatPrice($request->price);
+        $stock = $request->filled('stock') ? (int) $request->stock : 1;
 
         $product_id = DB::table('shop')->insertGetId([
             'user_id'        => $uid,
@@ -168,6 +179,8 @@ class ShopController extends Controller
             'category'       => $request->category ?? 'Lainnya',
             'description'    => $request->description ?? null,
             'price'          => $priceFormatted,
+            'stock'          => $stock,
+            'status'         => 'ACTIVE',
             'url'            => $request->url,
             'photo'          => $path ?? 'shop/default.png',
             'average_rating' => 0,
@@ -232,6 +245,7 @@ class ShopController extends Controller
             'description'  => ['sometimes', 'nullable', 'string'],
             'url'          => ['sometimes', 'required', 'url', 'max:2048'],
             'photo'        => ['sometimes', 'nullable'],
+            'stock'        => ['sometimes', 'nullable', 'integer', 'min:0'],
         ], $messages);
 
         if ($v->fails()) {
@@ -253,6 +267,11 @@ class ShopController extends Controller
         }
         if ($request->has('url')) {
             $update['url'] = $request->url;
+        }
+        if ($request->has('stock')) {
+            $newStock = (int) $request->input('stock', 0);
+            $update['stock'] = $newStock;
+            $update['status'] = $newStock > 0 ? 'ACTIVE' : 'SOLD_OUT';
         }
 
         if ($request->hasFile('photo')) {

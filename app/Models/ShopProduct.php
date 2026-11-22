@@ -36,6 +36,20 @@ class ShopProduct extends Model
         'rating_count'   => 'integer',
     ];
 
+    public const STATUS_ACTIVE   = 'ACTIVE';
+    public const STATUS_SOLD_OUT = 'SOLD_OUT';
+    public const STATUS_INACTIVE = 'INACTIVE';
+
+    public function isAvailable(): bool
+    {
+        return $this->status === self::STATUS_ACTIVE && (int)$this->stock > 0;
+    }
+
+    public function isSoldOut(): bool
+    {
+        return $this->status === self::STATUS_SOLD_OUT || (int)$this->stock <= 0;
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id', 'user_id');

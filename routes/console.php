@@ -37,4 +37,9 @@ Schedule::command('wallets:sync-views')
     ->withoutOverlapping()
     ->runInBackground();
 
+Schedule::command('shop:release-expired-orders')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();
+
 
