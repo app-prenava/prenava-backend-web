@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 use App\Models\ShopOrder;
 use App\Models\ShopOrderPayment;
 use App\Models\Wallet;
+use App\Models\WalletTransaction;
 use App\Services\DuitkuService;
 use App\Support\AuthToken;
 use Exception;
@@ -210,7 +211,15 @@ class DuitkuPaymentController extends Controller
      */
     public function simulateSandboxPay(Request $request, string $orderNumber): JsonResponse
     {
-        [$uid] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+        $uid = null;
+        try {
+            [$uid] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+        } catch (Exception $e) {
+            // Izinkan pemanggilan langsung di environment sandbox / lokal untuk memudahkan pengujian
+            if (config('services.duitku.env') !== 'sandbox' && !app()->environment('local', 'testing')) {
+                return response()->json(['status' => 'error', 'message' => 'Autentikasi diperlukan.'], 401);
+            }
+        }
 
         $order = ShopOrder::with('payment')
             ->where('order_number', $orderNumber)
@@ -258,15 +267,10 @@ class DuitkuPaymentController extends Controller
             $escrowAmount = (float) $order->total_products_amount;
             $sellerWallet->holdEscrow($escrowAmount);
 
-            WalletTransaction::create([
-                'wallet_id'        => $sellerWallet->id,
-                'user_id'          => $order->seller_id,
-                'order_id'         => $order->id,
-                'transaction_type' => WalletTransaction::TYPE_ESCROW_HOLD,
-                'amount'           => $escrowAmount,
-                'balance_before'   => $sellerWallet->balance_available,
-                'balance_after'    => $sellerWallet->balance_available,
-                'description'      => 'Penahanan dana rekber pesanan #' . $order->order_number . ' (Simulasi Sandbox)',
+            Log::info('Simulate sandbox payment SUCCESS: Escrow held for seller', [
+                'order_number'  => $order->order_number,
+                'seller_id'     => $order->seller_id,
+                'escrow_amount' => $escrowAmount,
             ]);
 
             DB::commit();
