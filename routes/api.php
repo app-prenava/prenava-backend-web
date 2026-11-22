@@ -57,6 +57,9 @@ use App\Http\Controllers\BidanTriageController;
 use App\Http\Controllers\VoiceRagController;
 use App\Http\Controllers\UserBidanController;
 use App\Http\Controllers\InsentifController;
+use App\Http\Controllers\ShopOrderController;
+use App\Http\Controllers\DuitkuPaymentController;
+use App\Http\Controllers\WalletWithdrawalController;
 
 use Illuminate\Support\Facades\Route;
 
@@ -490,4 +493,40 @@ Route::prefix('v1/maternal-rag')->group(function () {
     Route::get('/history', [VoiceRagController::class, 'getHistory']);
     Route::get('/danger-catalog', [VoiceRagController::class, 'getDangerCatalog']);
 });
+
+// ==========================================
+// DUITKU PAYMENT GATEWAY (WEBHOOK & RETURN)
+// ==========================================
+Route::prefix('v1/payment/duitku')->group(function () {
+    Route::post('/callback', [DuitkuPaymentController::class, 'handleCallback']);
+    Route::get('/return', [DuitkuPaymentController::class, 'handleReturn']);
+    Route::get('/check-status/{orderNumber}', [DuitkuPaymentController::class, 'checkStatus']);
+});
+
+// ==========================================
+// MATERNAL MINI E-COMMERCE & C2C ORDERS
+// ==========================================
+Route::prefix('v1/shop/orders')->group(function () {
+    Route::post('/checkout', [ShopOrderController::class, 'checkout']);
+    Route::get('/buyer', [ShopOrderController::class, 'getBuyerOrders']);
+    Route::get('/seller', [ShopOrderController::class, 'getSellerOrders']);
+    Route::get('/{id}', [ShopOrderController::class, 'getOrderDetail']);
+    Route::post('/{id}/verify-handshake', [ShopOrderController::class, 'verifyHandshakePin']);
+    Route::post('/{id}/cancel', [ShopOrderController::class, 'cancelOrder']);
+});
+
+// ==========================================
+// DIGITAL WALLET & WITHDRAWALS (ESCROW REKBER)
+// ==========================================
+Route::prefix('v1/wallet')->group(function () {
+    Route::get('/balance', [WalletWithdrawalController::class, 'getWalletBalance']);
+    Route::post('/withdrawals/request', [WalletWithdrawalController::class, 'requestPayout']);
+    Route::get('/withdrawals', [WalletWithdrawalController::class, 'getMyWithdrawals']);
+});
+
+Route::prefix('v1/admin/wallet')->group(function () {
+    Route::get('/withdrawals', [WalletWithdrawalController::class, 'adminListWithdrawals']);
+    Route::post('/withdrawals/{id}/process', [WalletWithdrawalController::class, 'adminProcessPayout']);
+});
+
 

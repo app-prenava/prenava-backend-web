@@ -18,13 +18,14 @@ final class AuthToken
         }
 
         try {
-            $token = JWTAuth::getToken();
+            $token = null;
+            $authHeader = $request->header('Authorization') ?: $request->server('HTTP_AUTHORIZATION');
+            if ($authHeader && preg_match('/^Bearer\s+(.+)$/i', $authHeader, $m)) {
+                $token = $m[1];
+            }
 
             if (!$token) {
-                $authHeader = $request->header('Authorization') ?: $request->server('HTTP_AUTHORIZATION');
-                if ($authHeader && preg_match('/^Bearer\s+(.+)$/i', $authHeader, $m)) {
-                    $token = $m[1];
-                }
+                $token = JWTAuth::getToken();
             }
 
             if (!$token) {
