@@ -110,6 +110,7 @@ class DatabaseSeeder extends Seeder
         );
 
         $this->call([
+            RegionSeeder::class,
             IconSeeder::class,
             PostpartumArticlesSeeder::class,
             IbuHamilSeeder::class,
