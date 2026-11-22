@@ -59,6 +59,17 @@ return [
         'timeout' => env('GEMINI_TIMEOUT', 30),
     ],
 
+    'duitku' => [
+        'env'           => env('DUITKU_ENV', 'sandbox'),
+        'merchant_code' => env('DUITKU_MERCHANT_CODE', ''),
+        'api_key'       => env('DUITKU_API_KEY', ''),
+        'base_url'      => env('DUITKU_BASE_URL', 'https://sandbox.duitku.com/webapi/api/merchant/v2/inquiry'),
+        'check_url'     => env('DUITKU_CHECK_URL', 'https://sandbox.duitku.com/webapi/api/merchant/transactionStatus'),
+        'callback_url'  => env('DUITKU_CALLBACK_URL', 'https://prenavabe.cloud/api/v1/payment/duitku/callback'),
+        'return_url'    => env('DUITKU_RETURN_URL', 'https://prenava.id'),
+        'expiry_period' => (int) env('DUITKU_EXPIRY_PERIOD', 60),
+    ],
+
     'google' => [
         'client_id'          => env('GOOGLE_CLIENT_ID'),
         'web_client_id'      => env('GOOGLE_CLIENT_ID'),

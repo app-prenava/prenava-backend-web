@@ -347,4 +347,24 @@ class User extends Authenticatable implements JWTSubject
             'description' => $description,
         ]);
     }
+
+    public function shopProducts(): HasMany
+    {
+        return $this->hasMany(ShopProduct::class, 'user_id', 'user_id');
+    }
+
+    public function shopPurchases(): HasMany
+    {
+        return $this->hasMany(ShopOrder::class, 'buyer_id', 'user_id');
+    }
+
+    public function shopSales(): HasMany
+    {
+        return $this->hasMany(ShopOrder::class, 'seller_id', 'user_id');
+    }
+
+    public function walletWithdrawals(): HasMany
+    {
+        return $this->hasMany(WalletWithdrawal::class, 'user_id', 'user_id');
+    }
 }
