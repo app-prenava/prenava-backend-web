@@ -9,7 +9,7 @@ return new class extends Migration {
         Schema::create('wallet_transactions', function (Blueprint $table) {
             $table->bigIncrements('wallet_transactions_id');
             $table->unsignedBigInteger('wallets_id')->index();
-            $table->enum('sof', ['ad', 'dinkes']);
+            $table->string('sof', 50);
             $table->decimal('amount', 15, 2);
             $table->enum('trx_action', ['debit', 'kredit']);
             $table->enum('status', ['success', 'failed', 'pending', 'refund', 'reversal']);

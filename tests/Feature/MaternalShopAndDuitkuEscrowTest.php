@@ -11,12 +11,12 @@ use App\Models\ShopOrderItem;
 use App\Models\ShopOrderPayment;
 use App\Models\WalletWithdrawal;
 use Tests\Helpers\JwtTestHelpers;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 
 class MaternalShopAndDuitkuEscrowTest extends TestCase
 {
-    use DatabaseTransactions;
+    use RefreshDatabase;
     use JwtTestHelpers;
 
     protected User $buyer;
@@ -437,6 +437,7 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
             'status'           => 'ACTIVE',
             'shipping_methods' => 'COD_PMB',
             'url'              => 'https://prenava.id/product/a',
+            'photo'            => 'shop/item-a.png',
         ]);
 
         // Buat 2 pesanan pending aktif
@@ -468,6 +469,7 @@ class MaternalShopAndDuitkuEscrowTest extends TestCase
             'status'           => 'ACTIVE',
             'shipping_methods' => 'COD_PMB',
             'url'              => 'https://prenava.id/product/kia',
+            'photo'            => 'shop/kia.png',
         ]);
 
         // Checkout 1 unit -> stok menjadi 0, status SOLD_OUT

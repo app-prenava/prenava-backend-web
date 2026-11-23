@@ -31,8 +31,10 @@ return new class extends Migration
             }
         });
 
-        // Pastikan deskripsi juga bertipe TEXT agar keluhan lengkap ibu hamil tidak terpotong
-        DB::statement('ALTER TABLE komunitas MODIFY COLUMN deskripsi TEXT NOT NULL');
+        // Pastikan deskripsi juga bertipe TEXT agar keluhan lengkap ibu hamil tidak terpotong (MySQL only)
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE komunitas MODIFY COLUMN deskripsi TEXT NOT NULL');
+        }
 
         // Tambah indeks jika belum ada
         Schema::table('komunitas', function (Blueprint $table) {
@@ -41,8 +43,10 @@ return new class extends Migration
         });
 
         // 2. Upgrade tabel 'komentarkomunitas'
-        // Ubah kolom komentar dari varchar(255) ke TEXT untuk menampung penjelasan klinis panjang
-        DB::statement('ALTER TABLE komentarkomunitas MODIFY COLUMN komentar TEXT NOT NULL');
+        // Ubah kolom komentar dari varchar(255) ke TEXT untuk menampung penjelasan klinis panjang (MySQL only)
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE komentarkomunitas MODIFY COLUMN komentar TEXT NOT NULL');
+        }
 
         Schema::table('komentarkomunitas', function (Blueprint $table) {
             if (!Schema::hasColumn('komentarkomunitas', 'is_bidan_reply')) {
