@@ -42,11 +42,13 @@ class DatabaseSeeder extends Seeder
         DB::table('user_dinkes')->updateOrInsert(
             ['user_id' => $adminDinkesId],
             [
-                'photo'      => 'profiles/dinkes/photo.jpg',
-                'jabatan'    => 'Keuangan',
-                'nip'        => '1234567890',
-                'created_at' => $now,
-                'updated_at' => $now,
+                'photo'         => 'profiles/dinkes/photo.jpg',
+                'jabatan'       => 'Keuangan',
+                'nip'           => '1234567890',
+                'province_code' => '32',
+                'regency_code'  => '3273',
+                'created_at'    => $now,
+                'updated_at'    => $now,
             ]
         );
 

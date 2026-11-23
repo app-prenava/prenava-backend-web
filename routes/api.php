@@ -448,6 +448,9 @@ Route::prefix('bidan')->middleware(['auth:api'])->group(function () {
     Route::post('/forum/threads/{postId}/reply', [BidanForumController::class, 'reply']);
 });
 
+// Personalization Screening Questions (Accessible with or without Bearer Token)
+Route::get('/user/screening/questions', [ScreeningController::class, 'questions']);
+
 // User (Mobile) Routes for Bidan Discovery & Appointments (Protected: role=ibu_hamil)
 Route::prefix('user')->middleware(['auth:api'])->group(function () {
     // Bidan Discovery
@@ -500,7 +503,6 @@ Route::prefix('user')->middleware(['auth:api'])->group(function () {
     Route::post('/meal-plan/generate', [MealPlanController::class, 'generateMealPlan']);
 
     // Personalization Screening
-    Route::get('/screening/questions', [ScreeningController::class, 'questions']);
     Route::post('/screening/submit', [ScreeningController::class, 'submit']);
     Route::get('/screening/latest', [ScreeningController::class, 'latest']);
     Route::get('/screening/history', [ScreeningController::class, 'history']);

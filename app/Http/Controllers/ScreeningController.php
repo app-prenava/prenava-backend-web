@@ -24,7 +24,7 @@ class ScreeningController extends Controller
      */
     public function questions(Request $request): JsonResponse
     {
-        $user = auth()->user();
+        $user = auth('api')->user() ?: $request->user();
         $version = (string) $request->query('version', 'v1');
 
         $questions = ScreeningQuestion::where('is_active', true)
@@ -32,7 +32,10 @@ class ScreeningController extends Controller
             ->orderBy('order_no')
             ->get();
 
-        $hasCompleted = UserScreeningSession::where('user_id', $user->user_id)->exists();
+        $hasCompleted = false;
+        if ($user && isset($user->user_id)) {
+            $hasCompleted = UserScreeningSession::where('user_id', $user->user_id)->exists();
+        }
 
         $formatted = $questions->map(function (ScreeningQuestion $q) {
             $options = collect($q->options_json ?? [])->map(fn ($opt) => [
@@ -113,7 +116,13 @@ class ScreeningController extends Controller
         $categoriesBySlug = ScreeningCategory::all()->keyBy('slug');
         $evaluation = $this->scoringService->evaluate($submittedAnswers, $questions, $categoriesBySlug);
 
-        $user = auth()->user();
+        $user = auth('api')->user() ?: $request->user();
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sesi login telah berakhir. Silakan login kembali.',
+            ], 401);
+        }
         $now = now();
 
         $session = DB::transaction(function () use ($user, $version, $evaluation, $now) {
@@ -158,9 +167,14 @@ class ScreeningController extends Controller
      * GET /api/user/screening/latest
      * Used by mobile splash/login/home to check screening completion and personalize HomePage.
      */
-    public function latest(): JsonResponse
+    public function latest(Request $request): JsonResponse
     {
-        $user = auth()->user();
+        $user = auth('api')->user() ?: $request->user();
+        if (!$user) {
+            return response()->json([
+                'has_completed_screening' => false,
+            ]);
+        }
 
         $session = UserScreeningSession::with('primaryCategory')
             ->where('user_id', $user->user_id)
@@ -181,9 +195,15 @@ class ScreeningController extends Controller
      * GET /api/user/screening/history
      * Return user's historical screening sessions (latest first).
      */
-    public function history(): JsonResponse
+    public function history(Request $request): JsonResponse
     {
-        $user = auth()->user();
+        $user = auth('api')->user() ?: $request->user();
+        if (!$user) {
+            return response()->json([
+                'total'    => 0,
+                'sessions' => [],
+            ]);
+        }
 
         $sessions = UserScreeningSession::with('primaryCategory')
             ->where('user_id', $user->user_id)
