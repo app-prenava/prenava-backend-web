@@ -178,23 +178,45 @@ class ShopSeeder extends Seeder
         // Hapus data shop yang lama
         DB::table('shop')->delete();
 
-        // Ambil user pertama sebagai seller (bisa admin atau user lain)
-        $sellerId = DB::table('users')->where('role', 'admin')->value('user_id');
+        // Ambil user ibu_hamil yang sudah ada sebagai seller komunitas
+        $sellers = DB::table('users')->where('role', 'ibu_hamil')->get();
 
-        if (!$sellerId) {
-            $this->command->warn('No admin user found. Using first available user as seller.');
-            $sellerId = DB::table('users')->first()->user_id;
+        if ($sellers->isEmpty()) {
+            $this->command->warn('No ibu_hamil users found. Falling back to non-admin users or first available.');
+            $sellers = DB::table('users')->where('role', '!=', 'admin')->get();
+            if ($sellers->isEmpty()) {
+                $sellers = DB::table('users')->get();
+            }
         }
 
-        foreach ($products as $product) {
+        // Pastikan seller memiliki google_id simulasi untuk verifikasi COD handshake
+        foreach ($sellers as $seller) {
+            if (empty($seller->google_id)) {
+                DB::table('users')->where('user_id', $seller->user_id)->update([
+                    'google_id' => 'google-seed-' . $seller->user_id,
+                    'auth_provider' => $seller->auth_provider ?: 'google',
+                    'updated_at' => $now,
+                ]);
+            }
+        }
+
+        $sellerArray = $sellers->values()->all();
+        $sellerCount = count($sellerArray);
+
+        foreach ($products as $index => $product) {
+            $seller = $sellerArray[$index % $sellerCount];
+
             DB::table('shop')->insert([
-                'user_id' => $sellerId,
+                'user_id' => $seller->user_id,
                 'product_name' => $product['product_name'],
                 'category' => $product['category'],
                 'description' => $product['description'],
                 'price' => $product['price'],
+                'stock' => 5,
+                'shipping_methods' => 'COD_PMB,COD_POSYANDU',
+                'status' => 'ACTIVE',
                 'photo' => $product['photo'],
-                'url' => $product['url'],
+                'url' => null,
                 'average_rating' => 0,
                 'rating_count' => 0,
                 'created_at' => $now,
@@ -202,6 +224,6 @@ class ShopSeeder extends Seeder
             ]);
         }
 
-        $this->command->info("Successfully created " . count($products) . " shop products with images from existing S3 bucket.");
+        $this->command->info("Successfully created " . count($products) . " shop products bound to {$sellerCount} ibu_hamil sellers with COD handshake readiness.");
     }
 }

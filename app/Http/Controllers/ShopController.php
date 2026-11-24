@@ -43,19 +43,49 @@ class ShopController extends Controller
             $page = 1;
         }
 
-        $query = DB::table('shop')
+        $baseQuery = DB::table('shop')
             ->where(function ($q) {
-                $q->where('status', '!=', 'SOLD_OUT')
-                  ->orWhereNull('status');
+                $q->where('shop.status', '!=', 'SOLD_OUT')
+                  ->orWhereNull('shop.status');
             })
             ->where(function ($q) {
-                $q->where('stock', '>', 0)
-                  ->orWhereNull('stock');
-            })
-            ->orderByDesc('product_id');
+                $q->where('shop.stock', '>', 0)
+                  ->orWhereNull('shop.stock');
+            });
 
-        $total = $query->count();
-        $result = $query
+        if ($request->filled('category')) {
+            $baseQuery->where('shop.category', $request->query('category'));
+        }
+
+        if ($request->filled('search')) {
+            $search = '%' . $request->query('search') . '%';
+            $baseQuery->where('shop.product_name', 'like', $search);
+        }
+
+        $total = (clone $baseQuery)->count();
+
+        $result = $baseQuery
+            ->leftJoin('users', 'shop.user_id', '=', 'users.user_id')
+            ->select(
+                'shop.product_id',
+                'shop.user_id',
+                'shop.product_name',
+                'shop.category',
+                'shop.description',
+                'shop.price',
+                'shop.stock',
+                'shop.shipping_methods',
+                'shop.status',
+                'shop.photo',
+                'shop.url',
+                'shop.average_rating',
+                'shop.rating_count',
+                'shop.created_at',
+                'shop.updated_at',
+                'users.name as seller_name',
+                'users.email as seller_email'
+            )
+            ->orderByDesc('shop.product_id')
             ->offset(($page - 1) * $data)
             ->limit($data)
             ->get()
@@ -152,7 +182,7 @@ class ShopController extends Controller
             'price'        => ['required', 'string', 'max:50'],
             'category'     => ['nullable', 'string', 'max:50'],
             'description'  => ['nullable', 'string'],
-            'url'          => ['required', 'url', 'max:2048'],
+            'url'          => ['nullable', 'string', 'max:2048'],
             'photo'        => ['nullable'],
             'stock'        => ['nullable', 'integer', 'min:1'],
         ], $messages);
@@ -181,7 +211,7 @@ class ShopController extends Controller
             'price'          => $priceFormatted,
             'stock'          => $stock,
             'status'         => 'ACTIVE',
-            'url'            => $request->url,
+            'url'            => $request->url ?? '',
             'photo'          => $path ?? 'shop/default.png',
             'average_rating' => 0,
             'rating_count'   => 0,
@@ -243,7 +273,7 @@ class ShopController extends Controller
             'price'        => ['sometimes', 'required', 'string', 'max:50'],
             'category'     => ['sometimes', 'nullable', 'string', 'max:50'],
             'description'  => ['sometimes', 'nullable', 'string'],
-            'url'          => ['sometimes', 'required', 'url', 'max:2048'],
+            'url'          => ['sometimes', 'nullable', 'string', 'max:2048'],
             'photo'        => ['sometimes', 'nullable'],
             'stock'        => ['sometimes', 'nullable', 'integer', 'min:0'],
         ], $messages);
