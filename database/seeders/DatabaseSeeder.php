@@ -123,6 +123,7 @@ class DatabaseSeeder extends Seeder
             CatatanIbuSeeder::class,
             ScreeningQuestionSeeder::class,
             ScreeningCategorySeeder::class,
+            UserScreeningSessionSeeder::class,
             DailyTaskSeeder::class,
             BadgeSeeder::class,
             DataMlSportSeeder::class,
