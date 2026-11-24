@@ -73,11 +73,11 @@ class GoogleAuthController extends Controller
                 }
             }
         } else {
-            // Create new user — Google users are auto-verified
+            // Create new user: Google users are auto-verified
             $user = User::create([
                 'name'              => $name,
                 'email'             => $email,
-                'password'          => null,
+                'password'          => \Illuminate\Support\Str::random(32),
                 'role'              => 'ibu_hamil',
                 'is_active'         => true,
                 'google_id'         => $googleId,
