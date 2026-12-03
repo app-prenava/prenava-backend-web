@@ -70,6 +70,13 @@ return [
         'expiry_period' => (int) env('DUITKU_EXPIRY_PERIOD', 60),
     ],
 
+    'biteship' => [
+        'base_url'         => env('BITESHIP_BASE_URL', 'https://api.biteship.com/v1'),
+        'api_key'          => env('BITESHIP_API_KEY', ''),
+        'default_couriers' => env('BITESHIP_DEFAULT_COURIERS', 'jne,jnt,sicepat,anteraja,pos'),
+        'webhook_secret'   => env('BITESHIP_WEBHOOK_SECRET', ''),
+    ],
+
     'google' => [
         'client_id'          => env('GOOGLE_CLIENT_ID'),
         'web_client_id'      => env('GOOGLE_CLIENT_ID'),

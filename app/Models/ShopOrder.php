@@ -20,11 +20,24 @@ class ShopOrder extends Model
         'seller_id',
         'total_products_amount',
         'platform_fee',
+        'shipping_cost',
         'total_amount',
         'shipping_method',
+        'courier_code',
+        'courier_service',
+        'biteship_order_id',
+        'tracking_number',
+        'shipping_status',
+        'shipping_history',
         'pickup_location',
+        'recipient_name',
+        'recipient_phone',
+        'destination_address',
+        'destination_postal_code',
         'handshake_pin',
         'handshake_verified_at',
+        'shipped_at',
+        'delivered_at',
         'notes',
         'status',
         'expires_at',
@@ -33,17 +46,32 @@ class ShopOrder extends Model
     protected $casts = [
         'total_products_amount' => 'decimal:2',
         'platform_fee'          => 'decimal:2',
+        'shipping_cost'         => 'decimal:2',
         'total_amount'          => 'decimal:2',
+        'shipping_history'      => 'array',
         'handshake_verified_at' => 'datetime',
+        'shipped_at'            => 'datetime',
+        'delivered_at'          => 'datetime',
         'expires_at'            => 'datetime',
     ];
 
     public const STATUS_PENDING_PAYMENT  = 'PENDING_PAYMENT';
     public const STATUS_PAID             = 'PAID';
     public const STATUS_READY_FOR_PICKUP = 'READY_FOR_PICKUP';
+    public const STATUS_SHIPPED          = 'SHIPPED';
+    public const STATUS_DELIVERED        = 'DELIVERED';
     public const STATUS_COMPLETED        = 'COMPLETED';
     public const STATUS_CANCELLED        = 'CANCELLED';
     public const STATUS_EXPIRED          = 'EXPIRED';
+
+    public const SHIPPING_COD_PMB          = 'COD_PMB';
+    public const SHIPPING_COD_POSYANDU     = 'COD_POSYANDU';
+    public const SHIPPING_NATIONAL_COURIER = 'NATIONAL_COURIER';
+
+    public function isNationalCourier(): bool
+    {
+        return $this->shipping_method === self::SHIPPING_NATIONAL_COURIER;
+    }
 
     public function isExpired(): bool
     {

@@ -21,6 +21,9 @@ class ShopProduct extends Model
         'description',
         'price',
         'stock',
+        'weight_gram',
+        'origin_postal_code',
+        'origin_area_id',
         'shipping_methods',
         'status',
         'photo',
@@ -32,6 +35,7 @@ class ShopProduct extends Model
     protected $casts = [
         'price'          => 'decimal:2',
         'stock'          => 'integer',
+        'weight_gram'    => 'integer',
         'average_rating' => 'decimal:2',
         'rating_count'   => 'integer',
     ];
@@ -48,6 +52,22 @@ class ShopProduct extends Model
     public function isSoldOut(): bool
     {
         return $this->status === self::STATUS_SOLD_OUT || (int)$this->stock <= 0;
+    }
+
+    /**
+     * Parse price safely whether stored as numeric ("200000", "200000.00")
+     * or Indonesian thousand-formatted string ("200.000", "1.250.000").
+     */
+    public function getNumericPrice(): float
+    {
+        $raw = trim((string) $this->getRawOriginal('price'));
+        if ($raw === '') {
+            return (float) $this->price;
+        }
+        if (preg_match('/^\d{1,3}(\.\d{3})+$/', $raw)) {
+            return (float) str_replace('.', '', $raw);
+        }
+        return (float) preg_replace('/[^0-9.]/', '', $raw);
     }
 
     public function user(): BelongsTo

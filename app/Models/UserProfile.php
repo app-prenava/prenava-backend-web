@@ -29,6 +29,8 @@ class UserProfile extends Model
         'regency_code',
         'kecamatan',
         'district_code',
+        'postal_code',
+        'biteship_area_id',
         'pendapatan_keluarga',
         'lat',
         'lng',

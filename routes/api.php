@@ -58,6 +58,7 @@ use App\Http\Controllers\VoiceRagController;
 use App\Http\Controllers\UserBidanController;
 use App\Http\Controllers\InsentifController;
 use App\Http\Controllers\ShopOrderController;
+use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\DuitkuPaymentController;
 use App\Http\Controllers\WalletWithdrawalController;
 use App\Http\Controllers\ScreeningController;
@@ -538,8 +539,21 @@ Route::prefix('v1/shop/orders')->group(function () {
     Route::get('/seller', [ShopOrderController::class, 'getSellerOrders']);
     Route::get('/{id}', [ShopOrderController::class, 'getOrderDetail']);
     Route::post('/{id}/verify-handshake', [ShopOrderController::class, 'verifyHandshakePin']);
+    Route::post('/{id}/ship', [ShopOrderController::class, 'shipOrder']);
+    Route::get('/{id}/tracking', [ShopOrderController::class, 'getTracking']);
+    Route::post('/{id}/confirm-delivery', [ShopOrderController::class, 'confirmDelivery']);
     Route::post('/{id}/cancel', [ShopOrderController::class, 'cancelOrder']);
 });
+
+// ==========================================
+// NATIONAL SHIPPING & BITESHIP LOGISTICS
+// ==========================================
+Route::prefix('v1/shipping')->group(function () {
+    Route::get('/areas', [ShippingController::class, 'searchAreas']);
+    Route::post('/rates', [ShippingController::class, 'getRates']);
+});
+
+Route::post('/v1/webhooks/biteship', [ShippingController::class, 'handleBiteshipWebhook']);
 
 // ==========================================
 // DIGITAL WALLET & WITHDRAWALS (ESCROW REKBER)

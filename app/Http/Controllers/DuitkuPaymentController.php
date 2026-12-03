@@ -77,7 +77,9 @@ class DuitkuPaymentController extends Controller
                 // Update order record
                 $order = ShopOrder::where('id', $payment->order_id)->lockForUpdate()->first();
                 if ($order && $order->status === ShopOrder::STATUS_PENDING_PAYMENT) {
-                    $order->status = ShopOrder::STATUS_READY_FOR_PICKUP;
+                    $order->status = $order->isNationalCourier()
+                        ? ShopOrder::STATUS_PAID
+                        : ShopOrder::STATUS_READY_FOR_PICKUP;
                     $order->save();
 
                     // Tahan dana produk ke saldo pending (escrow) penjual
@@ -252,7 +254,10 @@ class DuitkuPaymentController extends Controller
                 ]);
             }
 
-            $order->update(['status' => ShopOrder::STATUS_READY_FOR_PICKUP]);
+            $nextStatus = $order->isNationalCourier()
+                ? ShopOrder::STATUS_PAID
+                : ShopOrder::STATUS_READY_FOR_PICKUP;
+            $order->update(['status' => $nextStatus]);
 
             $sellerWallet = Wallet::firstOrCreate(
                 ['user_id' => $order->seller_id],
@@ -280,7 +285,7 @@ class DuitkuPaymentController extends Controller
                 'message' => 'Simulasi pembayaran sandbox berhasil. Dana telah ditahan di Rekber Prenava.',
                 'data'    => [
                     'order_number'  => $order->order_number,
-                    'status'        => ShopOrder::STATUS_READY_FOR_PICKUP,
+                    'status'        => $nextStatus,
                     'handshake_pin' => ((int)$order->buyer_id === (int)$uid) ? $order->handshake_pin : null,
                 ],
             ]);

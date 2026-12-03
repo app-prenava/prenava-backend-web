@@ -12,6 +12,7 @@ use App\Models\ShopOrderItem;
 use App\Models\ShopOrderPayment;
 use App\Models\Wallet;
 use App\Models\User;
+use App\Services\BiteshipService;
 use App\Services\DuitkuService;
 use App\Services\ShopOrderStockService;
 use App\Support\AuthToken;
@@ -20,10 +21,12 @@ use Exception;
 class ShopOrderController extends Controller
 {
     protected DuitkuService $duitkuService;
+    protected BiteshipService $biteshipService;
 
-    public function __construct(DuitkuService $duitkuService)
+    public function __construct(DuitkuService $duitkuService, BiteshipService $biteshipService)
     {
         $this->duitkuService = $duitkuService;
+        $this->biteshipService = $biteshipService;
     }
 
     /**
@@ -35,16 +38,26 @@ class ShopOrderController extends Controller
         [$uid] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
 
         $validator = Validator::make($request->all(), [
-            'product_id'      => 'required|integer|exists:shop,product_id',
-            'quantity'        => 'required|integer|min:1|max:10',
-            'shipping_method' => 'nullable|string|in:COD_PMB,COD_POSYANDU',
-            'pickup_location' => 'nullable|string|max:255',
-            'notes'           => 'nullable|string|max:1000',
-            'payment_method'  => 'nullable|string|in:NQ,SP',
+            'product_id'              => 'required|integer|exists:shop,product_id',
+            'quantity'                => 'required|integer|min:1|max:10',
+            'shipping_method'         => 'nullable|string|in:COD_PMB,COD_POSYANDU,NATIONAL_COURIER',
+            'pickup_location'         => 'nullable|string|max:255',
+            'courier_code'            => 'required_if:shipping_method,NATIONAL_COURIER|nullable|string|max:30',
+            'courier_service'         => 'required_if:shipping_method,NATIONAL_COURIER|nullable|string|max:50',
+            'shipping_cost'           => 'required_if:shipping_method,NATIONAL_COURIER|nullable|numeric|min:0',
+            'recipient_name'          => 'required_if:shipping_method,NATIONAL_COURIER|nullable|string|max:120',
+            'recipient_phone'         => 'required_if:shipping_method,NATIONAL_COURIER|nullable|string|max:25',
+            'destination_address'     => 'required_if:shipping_method,NATIONAL_COURIER|nullable|string|max:500',
+            'destination_postal_code' => 'required_if:shipping_method,NATIONAL_COURIER|nullable|string|min:5|max:10',
+            'notes'                   => 'nullable|string|max:1000',
+            'payment_method'          => 'nullable|string|in:NQ,SP',
         ], [
-            'product_id.required' => 'Produk wajib dipilih.',
-            'product_id.exists'   => 'Produk tidak ditemukan.',
-            'quantity.min'        => 'Jumlah minimal pembelian adalah 1.',
+            'product_id.required'              => 'Produk wajib dipilih.',
+            'product_id.exists'                => 'Produk tidak ditemukan.',
+            'quantity.min'                     => 'Jumlah minimal pembelian adalah 1.',
+            'courier_code.required_if'         => 'Ekspedisi kurir wajib dipilih untuk pengiriman nasional.',
+            'destination_address.required_if'  => 'Alamat tujuan wajib diisi untuk pengiriman nasional.',
+            'destination_postal_code.required_if' => 'Kode pos tujuan wajib diisi untuk pengiriman nasional.',
         ]);
 
         if ($validator->fails()) {
@@ -55,12 +68,22 @@ class ShopOrderController extends Controller
             ], 422);
         }
 
-        $productId      = (int) $request->input('product_id');
-        $quantity       = (int) $request->input('quantity', 1);
-        $shippingMethod = $request->input('shipping_method', 'COD_PMB');
-        $pickupLocation = $request->input('pickup_location', 'PMB / Posyandu Terdekat');
-        $notes          = $request->input('notes');
-        $paymentMethod  = $request->input('payment_method', 'SP');
+        $productId             = (int) $request->input('product_id');
+        $quantity              = (int) $request->input('quantity', 1);
+        $shippingMethod        = $request->input('shipping_method', 'COD_PMB');
+        $isNational            = $shippingMethod === ShopOrder::SHIPPING_NATIONAL_COURIER;
+        $pickupLocation        = $isNational
+            ? trim((string) $request->input('destination_address', ''))
+            : $request->input('pickup_location', 'PMB / Posyandu Terdekat');
+        $shippingCost          = $isNational ? (float) $request->input('shipping_cost', 0) : 0.00;
+        $courierCode           = $isNational ? strtolower(trim((string) $request->input('courier_code'))) : null;
+        $courierService        = $isNational ? strtolower(trim((string) $request->input('courier_service'))) : null;
+        $recipientName         = $isNational ? trim((string) $request->input('recipient_name')) : null;
+        $recipientPhone        = $isNational ? trim((string) $request->input('recipient_phone')) : null;
+        $destinationAddress    = $isNational ? trim((string) $request->input('destination_address')) : null;
+        $destinationPostalCode = $isNational ? trim((string) $request->input('destination_postal_code')) : null;
+        $notes                 = $request->input('notes');
+        $paymentMethod         = $request->input('payment_method', 'SP');
 
         // 1. Anti-Hoarding Check: Maksimal 2 pesanan PENDING_PAYMENT yang masih aktif
         $activePendingCount = ShopOrder::where('buyer_id', $uid)
@@ -123,11 +146,11 @@ class ShopOrderController extends Controller
                 ], 400);
             }
 
-            // 4. Kalkulasi biaya
-            $price = (float) $product->price;
+            // 4. Kalkulasi biaya (Produk + Ongkir Nasional + Biaya Platform)
+            $price = $product->getNumericPrice();
             $totalProductsAmount = $price * $quantity;
             $platformFee = 1500.00;
-            $totalAmount = $totalProductsAmount + $platformFee;
+            $totalAmount = $totalProductsAmount + $shippingCost + $platformFee;
 
             $orderNumber = ShopOrder::generateOrderNumber();
             $handshakePin = ShopOrder::generateHandshakePin();
@@ -159,18 +182,25 @@ class ShopOrderController extends Controller
             }
 
             $order = ShopOrder::create([
-                'order_number'          => $orderNumber,
-                'buyer_id'              => $uid,
-                'seller_id'             => $product->user_id,
-                'total_products_amount' => $totalProductsAmount,
-                'platform_fee'          => $platformFee,
-                'total_amount'          => $totalAmount,
-                'shipping_method'       => $shippingMethod,
-                'pickup_location'       => $pickupLocation,
-                'handshake_pin'         => $handshakePin,
-                'notes'                 => $notes,
-                'status'                => ShopOrder::STATUS_PENDING_PAYMENT,
-                'expires_at'            => now()->addMinutes(15),
+                'order_number'            => $orderNumber,
+                'buyer_id'                => $uid,
+                'seller_id'               => $product->user_id,
+                'total_products_amount'   => $totalProductsAmount,
+                'platform_fee'            => $platformFee,
+                'shipping_cost'           => $shippingCost,
+                'total_amount'            => $totalAmount,
+                'shipping_method'         => $shippingMethod,
+                'courier_code'            => $courierCode,
+                'courier_service'         => $courierService,
+                'pickup_location'         => $pickupLocation,
+                'recipient_name'          => $recipientName,
+                'recipient_phone'         => $recipientPhone,
+                'destination_address'     => $destinationAddress,
+                'destination_postal_code' => $destinationPostalCode,
+                'handshake_pin'           => $handshakePin,
+                'notes'                   => $notes,
+                'status'                  => ShopOrder::STATUS_PENDING_PAYMENT,
+                'expires_at'              => now()->addMinutes(15),
             ]);
 
             $orderItem = ShopOrderItem::create([
@@ -204,12 +234,17 @@ class ShopOrderController extends Controller
                 'data'    => [
                     'order_id'              => $order->id,
                     'order_number'          => $order->order_number,
-                    'total_products_amount' => $order->total_products_amount,
-                    'platform_fee'          => $order->platform_fee,
-                    'total_amount'          => $order->total_amount,
-                    'shipping_method'       => $order->shipping_method,
-                    'pickup_location'       => $order->pickup_location,
-                    'handshake_pin'         => $order->handshake_pin,
+                    'total_products_amount'   => $order->total_products_amount,
+                    'platform_fee'            => $order->platform_fee,
+                    'shipping_cost'           => $order->shipping_cost,
+                    'total_amount'            => $order->total_amount,
+                    'shipping_method'         => $order->shipping_method,
+                    'courier_code'            => $order->courier_code,
+                    'courier_service'         => $order->courier_service,
+                    'pickup_location'         => $order->pickup_location,
+                    'destination_address'     => $order->destination_address,
+                    'destination_postal_code' => $order->destination_postal_code,
+                    'handshake_pin'           => $order->handshake_pin,
                     'status'                => $order->status,
                     'expires_at'            => $order->expires_at ? $order->expires_at->toIso8601String() : null,
                     'payment'               => [
@@ -471,6 +506,216 @@ class ShopOrderController extends Controller
             return response()->json([
                 'status'  => 'error',
                 'message' => 'Gagal membatalkan pesanan: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * POST /api/v1/shop/orders/{id}/ship
+     * Penjual memproses pengiriman kurir nasional (Request Pickup & Generate Resi via Biteship)
+     */
+    public function shipOrder(Request $request, $id): JsonResponse
+    {
+        [$uid] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+
+        $order = ShopOrder::with(['items.product', 'buyer.userProfile', 'seller.userProfile'])
+            ->where('id', $id)
+            ->orWhere('order_number', $id)
+            ->first();
+
+        if (! $order) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan tidak ditemukan.'], 404);
+        }
+
+        if ((int) $order->seller_id !== (int) $uid) {
+            return response()->json(['status' => 'error', 'message' => 'Hanya penjual yang dapat memproses pengiriman pesanan ini.'], 403);
+        }
+
+        if (! $order->isNationalCourier()) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan COD lokal tidak menggunakan proses booking kurir nasional.'], 400);
+        }
+
+        if (! in_array($order->status, [ShopOrder::STATUS_PAID, ShopOrder::STATUS_READY_FOR_PICKUP], true)) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Pesanan tidak dapat dikirim karena status saat ini: ' . $order->status,
+            ], 400);
+        }
+
+        $firstProduct = $order->items->first()?->product;
+        $shipRes = $this->biteshipService->createOrder($order, $firstProduct);
+
+        if (empty($shipRes['success'])) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => $shipRes['message'] ?? 'Gagal memesan penjemputan kurir Biteship.',
+            ], 400);
+        }
+
+        $order->biteship_order_id = $shipRes['biteship_order_id'] ?? null;
+        $order->tracking_number = $shipRes['tracking_number'] ?? null;
+        $order->shipping_status = $shipRes['shipping_status'] ?? 'confirmed';
+        $order->shipping_history = $shipRes['history'] ?? [];
+        $order->shipped_at = now();
+        $order->status = ShopOrder::STATUS_SHIPPED;
+        $order->save();
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'Permintaan penjemputan kurir berhasil dibuat. Nomor resi telah diterbitkan.',
+            'data'    => [
+                'order_id'          => $order->id,
+                'order_number'      => $order->order_number,
+                'status'            => $order->status,
+                'courier_code'      => $order->courier_code,
+                'courier_service'   => $order->courier_service,
+                'biteship_order_id' => $order->biteship_order_id,
+                'tracking_number'   => $order->tracking_number,
+                'shipping_status'   => $order->shipping_status,
+                'shipping_history'  => $order->shipping_history,
+                'shipped_at'        => $order->shipped_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * GET /api/v1/shop/orders/{id}/tracking
+     * Pelacakan status paket kurir nasional (sinkron dari Biteship + riwayat webhook)
+     */
+    public function getTracking(Request $request, $id): JsonResponse
+    {
+        [$uid, $role] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+
+        $order = ShopOrder::where('id', $id)
+            ->orWhere('order_number', $id)
+            ->first();
+
+        if (! $order) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan tidak ditemukan.'], 404);
+        }
+
+        if ((int) $order->buyer_id !== (int) $uid && (int) $order->seller_id !== (int) $uid && $role !== 'admin') {
+            return response()->json(['status' => 'error', 'message' => 'Akses ditolak.'], 403);
+        }
+
+        if (! empty($order->biteship_order_id)) {
+            $liveTracking = $this->biteshipService->getTracking($order->biteship_order_id);
+            if ($liveTracking) {
+                if (! empty($liveTracking['tracking_number'])) {
+                    $order->tracking_number = $liveTracking['tracking_number'];
+                }
+                if (! empty($liveTracking['shipping_status'])) {
+                    $order->shipping_status = $liveTracking['shipping_status'];
+                }
+                if (! empty($liveTracking['history'])) {
+                    $order->shipping_history = $liveTracking['history'];
+                }
+                $order->save();
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data'   => [
+                'order_id'                => $order->id,
+                'order_number'            => $order->order_number,
+                'order_status'            => $order->status,
+                'shipping_method'         => $order->shipping_method,
+                'courier_code'            => $order->courier_code,
+                'courier_service'         => $order->courier_service,
+                'biteship_order_id'       => $order->biteship_order_id,
+                'tracking_number'         => $order->tracking_number,
+                'shipping_status'         => $order->shipping_status,
+                'shipping_history'        => $order->shipping_history ?? [],
+                'recipient_name'          => $order->recipient_name,
+                'destination_address'     => $order->destination_address,
+                'destination_postal_code' => $order->destination_postal_code,
+                'shipped_at'              => $order->shipped_at?->toIso8601String(),
+                'delivered_at'            => $order->delivered_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * POST /api/v1/shop/orders/{id}/confirm-delivery
+     * Pembeli mengonfirmasi paket kurir nasional telah diterima -> cairkan escrow ke saldo aktif penjual
+     */
+    public function confirmDelivery(Request $request, $id): JsonResponse
+    {
+        [$uid] = AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+
+        $order = ShopOrder::where('id', $id)
+            ->orWhere('order_number', $id)
+            ->first();
+
+        if (! $order) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan tidak ditemukan.'], 404);
+        }
+
+        if ((int) $order->buyer_id !== (int) $uid) {
+            return response()->json(['status' => 'error', 'message' => 'Hanya pembeli yang dapat mengonfirmasi penerimaan paket.'], 403);
+        }
+
+        if (! $order->isNationalCourier()) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan COD lokal diselesaikan melalui verifikasi PIN Handshake oleh penjual.'], 400);
+        }
+
+        if ($order->status === ShopOrder::STATUS_COMPLETED) {
+            return response()->json(['status' => 'error', 'message' => 'Pesanan ini sudah dikonfirmasi selesai sebelumnya.'], 400);
+        }
+
+        if (! in_array($order->status, [ShopOrder::STATUS_SHIPPED, ShopOrder::STATUS_DELIVERED], true)) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Pesanan belum dikirim oleh penjual (status: ' . $order->status . ').',
+            ], 400);
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $lockedOrder = ShopOrder::where('id', $order->id)->lockForUpdate()->first();
+            if (! $lockedOrder || $lockedOrder->status === ShopOrder::STATUS_COMPLETED) {
+                DB::rollBack();
+                return response()->json(['status' => 'error', 'message' => 'Pesanan sudah diselesaikan sebelumnya.'], 400);
+            }
+
+            $lockedOrder->status = ShopOrder::STATUS_COMPLETED;
+            $lockedOrder->delivered_at = $lockedOrder->delivered_at ?? now();
+            $lockedOrder->handshake_verified_at = now();
+            $lockedOrder->shipping_status = 'delivered';
+            $lockedOrder->save();
+
+            $sellerWallet = Wallet::firstOrCreate(
+                ['user_id' => $lockedOrder->seller_id],
+                [
+                    'wallet_ad'         => 0,
+                    'wallet_dinkes'     => 0,
+                    'balance_available' => 0,
+                    'balance_pending'   => 0,
+                ]
+            );
+
+            $payoutAmount = (float) $lockedOrder->total_products_amount;
+            $sellerWallet->releaseEscrow($payoutAmount);
+
+            DB::commit();
+
+            return response()->json([
+                'status'  => 'success',
+                'message' => 'Terima kasih! Pesanan selesai dan dana penjualan Rp ' . number_format($payoutAmount, 0, ',', '.') . ' telah dicairkan ke saldo penjual.',
+                'data'    => [
+                    'order_id'        => $lockedOrder->id,
+                    'order_number'    => $lockedOrder->order_number,
+                    'status'          => $lockedOrder->status,
+                    'released_amount' => $payoutAmount,
+                ],
+            ]);
+        } catch (Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Gagal mengonfirmasi penerimaan paket: ' . $e->getMessage(),
             ], 500);
         }
     }

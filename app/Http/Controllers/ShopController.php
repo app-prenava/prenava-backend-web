@@ -178,13 +178,17 @@ class ShopController extends Controller
         ];
 
         $v = Validator::make($request->all(), [
-            'product_name' => ['required', 'string', 'max:255'],
-            'price'        => ['required', 'string', 'max:50'],
-            'category'     => ['nullable', 'string', 'max:50'],
-            'description'  => ['nullable', 'string'],
-            'url'          => ['nullable', 'string', 'max:2048'],
-            'photo'        => ['nullable'],
-            'stock'        => ['nullable', 'integer', 'min:1'],
+            'product_name'       => ['required', 'string', 'max:255'],
+            'price'              => ['required', 'string', 'max:50'],
+            'category'           => ['nullable', 'string', 'max:50'],
+            'description'        => ['nullable', 'string'],
+            'url'                => ['nullable', 'string', 'max:2048'],
+            'photo'              => ['nullable'],
+            'stock'              => ['nullable', 'integer', 'min:1'],
+            'weight_gram'        => ['nullable', 'integer', 'min:50', 'max:50000'],
+            'shipping_methods'   => ['nullable', 'string', 'max:100'],
+            'origin_postal_code' => ['nullable', 'string', 'max:10'],
+            'origin_area_id'     => ['nullable', 'string', 'max:100'],
         ], $messages);
 
         if ($v->fails()) {
@@ -202,21 +206,32 @@ class ShopController extends Controller
 
         $priceFormatted = $this->formatPrice($request->price);
         $stock = $request->filled('stock') ? (int) $request->stock : 1;
+        $weightGram = $request->filled('weight_gram') ? (int) $request->weight_gram : 500;
+        $shippingMethods = $request->filled('shipping_methods')
+            ? trim((string) $request->shipping_methods)
+            : 'COD_PMB,COD_POSYANDU,NATIONAL_COURIER';
+        $originPostal = $request->filled('origin_postal_code')
+            ? trim((string) $request->origin_postal_code)
+            : ($user->userProfile?->postal_code ?? null);
 
         $product_id = DB::table('shop')->insertGetId([
-            'user_id'        => $uid,
-            'product_name'   => $request->product_name,
-            'category'       => $request->category ?? 'Lainnya',
-            'description'    => $request->description ?? null,
-            'price'          => $priceFormatted,
-            'stock'          => $stock,
-            'status'         => 'ACTIVE',
-            'url'            => $request->url ?? '',
-            'photo'          => $path ?? 'shop/default.png',
-            'average_rating' => 0,
-            'rating_count'   => 0,
-            'created_at'     => now(),
-            'updated_at'     => now(),
+            'user_id'            => $uid,
+            'product_name'       => $request->product_name,
+            'category'           => $request->category ?? 'Lainnya',
+            'description'        => $request->description ?? null,
+            'price'              => $priceFormatted,
+            'stock'              => $stock,
+            'weight_gram'        => $weightGram,
+            'origin_postal_code' => $originPostal,
+            'origin_area_id'     => $request->input('origin_area_id'),
+            'shipping_methods'   => $shippingMethods,
+            'status'             => 'ACTIVE',
+            'url'                => $request->url ?? '',
+            'photo'              => $path ?? 'shop/default.png',
+            'average_rating'     => 0,
+            'rating_count'       => 0,
+            'created_at'         => now(),
+            'updated_at'         => now(),
         ]);
 
         $photoUrl = $path ? (str_starts_with($path, 'http') ? $path : asset(self::STORAGE_PREFIX . $path)) : null;
@@ -269,13 +284,17 @@ class ShopController extends Controller
         ];
 
         $v = Validator::make($request->all(), [
-            'product_name' => ['sometimes', 'required', 'string', 'max:255'],
-            'price'        => ['sometimes', 'required', 'string', 'max:50'],
-            'category'     => ['sometimes', 'nullable', 'string', 'max:50'],
-            'description'  => ['sometimes', 'nullable', 'string'],
-            'url'          => ['sometimes', 'nullable', 'string', 'max:2048'],
-            'photo'        => ['sometimes', 'nullable'],
-            'stock'        => ['sometimes', 'nullable', 'integer', 'min:0'],
+            'product_name'       => ['sometimes', 'required', 'string', 'max:255'],
+            'price'              => ['sometimes', 'required', 'string', 'max:50'],
+            'category'           => ['sometimes', 'nullable', 'string', 'max:50'],
+            'description'        => ['sometimes', 'nullable', 'string'],
+            'url'                => ['sometimes', 'nullable', 'string', 'max:2048'],
+            'photo'              => ['sometimes', 'nullable'],
+            'stock'              => ['sometimes', 'nullable', 'integer', 'min:0'],
+            'weight_gram'        => ['sometimes', 'nullable', 'integer', 'min:50', 'max:50000'],
+            'shipping_methods'   => ['sometimes', 'nullable', 'string', 'max:100'],
+            'origin_postal_code' => ['sometimes', 'nullable', 'string', 'max:10'],
+            'origin_area_id'     => ['sometimes', 'nullable', 'string', 'max:100'],
         ], $messages);
 
         if ($v->fails()) {
@@ -302,6 +321,18 @@ class ShopController extends Controller
             $newStock = (int) $request->input('stock', 0);
             $update['stock'] = $newStock;
             $update['status'] = $newStock > 0 ? 'ACTIVE' : 'SOLD_OUT';
+        }
+        if ($request->has('weight_gram') && $request->filled('weight_gram')) {
+            $update['weight_gram'] = (int) $request->input('weight_gram');
+        }
+        if ($request->has('shipping_methods') && $request->filled('shipping_methods')) {
+            $update['shipping_methods'] = trim((string) $request->input('shipping_methods'));
+        }
+        if ($request->has('origin_postal_code')) {
+            $update['origin_postal_code'] = $request->input('origin_postal_code');
+        }
+        if ($request->has('origin_area_id')) {
+            $update['origin_area_id'] = $request->input('origin_area_id');
         }
 
         if ($request->hasFile('photo')) {
