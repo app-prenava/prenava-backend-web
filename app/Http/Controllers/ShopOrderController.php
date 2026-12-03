@@ -14,6 +14,7 @@ use App\Models\Wallet;
 use App\Models\User;
 use App\Services\BiteshipService;
 use App\Services\DuitkuService;
+use App\Services\Payments\PaymentGatewayManager;
 use App\Services\ShopOrderStockService;
 use App\Support\AuthToken;
 use Exception;
@@ -22,11 +23,16 @@ class ShopOrderController extends Controller
 {
     protected DuitkuService $duitkuService;
     protected BiteshipService $biteshipService;
+    protected PaymentGatewayManager $paymentGatewayManager;
 
-    public function __construct(DuitkuService $duitkuService, BiteshipService $biteshipService)
-    {
+    public function __construct(
+        DuitkuService $duitkuService,
+        BiteshipService $biteshipService,
+        PaymentGatewayManager $paymentGatewayManager
+    ) {
         $this->duitkuService = $duitkuService;
         $this->biteshipService = $biteshipService;
+        $this->paymentGatewayManager = $paymentGatewayManager;
     }
 
     /**
@@ -146,10 +152,10 @@ class ShopOrderController extends Controller
                 ], 400);
             }
 
-            // 4. Kalkulasi biaya (Produk + Ongkir Nasional + Biaya Platform)
+            // 4. Kalkulasi biaya (Produk + Ongkir Nasional + Biaya Platform Dinamis)
             $price = $product->getNumericPrice();
             $totalProductsAmount = $price * $quantity;
-            $platformFee = 1500.00;
+            $platformFee = $this->paymentGatewayManager->getActivePlatformFee();
             $totalAmount = $totalProductsAmount + $shippingCost + $platformFee;
 
             $orderNumber = ShopOrder::generateOrderNumber();
@@ -161,23 +167,48 @@ class ShopOrderController extends Controller
                 $product->update(['status' => 'SOLD_OUT']);
             }
 
-            // 6. Request invoice QRIS ke Duitku
+            // 6. Request invoice ke Payment Gateway aktif (Midtrans / Duitku)
             $buyerPhone = $buyer->userProfile->phone ?? '081234567890';
-            $duitkuRes = $this->duitkuService->createInvoice(
-                merchantOrderId: $orderNumber,
-                paymentAmount: (int) $totalAmount,
-                productDetails: $product->product_name . ' (' . $quantity . ' pcs)',
-                customerName: $buyer->name ?? 'Bunda Prenava',
-                customerEmail: $buyer->email ?? 'support@prenava.id',
-                customerPhone: $buyerPhone,
-                paymentMethod: $paymentMethod
-            );
+            $itemDetails = [
+                [
+                    'id'       => 'PROD-' . $product->product_id,
+                    'price'    => (int) round($price),
+                    'quantity' => $quantity,
+                    'name'     => substr($product->product_name, 0, 50),
+                ],
+                [
+                    'id'       => 'FEE-PLATFORM',
+                    'price'    => (int) round($platformFee),
+                    'quantity' => 1,
+                    'name'     => 'Biaya Platform Rekber Prenava',
+                ],
+            ];
+            if ($shippingCost > 0) {
+                $itemDetails[] = [
+                    'id'       => 'SHIP-NATIONAL',
+                    'price'    => (int) round($shippingCost),
+                    'quantity' => 1,
+                    'name'     => 'Ongkir ' . strtoupper((string) $courierCode),
+                ];
+            }
 
-            if (!$duitkuRes['success']) {
+            $activeGateway = $this->paymentGatewayManager->getActiveDriver();
+            $gatewayRes = $activeGateway->createTransaction([
+                'order_number'    => $orderNumber,
+                'amount'          => $totalAmount,
+                'product_details' => $product->product_name . ' (' . $quantity . ' pcs)',
+                'customer_name'   => $buyer->name ?? 'Bunda Prenava',
+                'customer_email'  => $buyer->email ?? 'support@prenava.id',
+                'customer_phone'  => $buyerPhone,
+                'payment_method'  => $paymentMethod,
+                'item_details'    => $itemDetails,
+            ]);
+
+            if (empty($gatewayRes['success'])) {
                 DB::rollBack();
                 return response()->json([
                     'status'  => 'error',
-                    'message' => $duitkuRes['message'] ?? 'Gagal membuat tagihan pembayaran.',
+                    'message' => $gatewayRes['message'] ?? 'Gagal membuat tagihan pembayaran.',
                 ], 400);
             }
 
@@ -215,22 +246,22 @@ class ShopOrderController extends Controller
             $payment = ShopOrderPayment::create([
                 'order_id'          => $order->id,
                 'merchant_order_id' => $orderNumber,
-                'payment_gateway'   => 'DUITKU',
-                'payment_method'    => $paymentMethod,
-                'payment_reference' => $duitkuRes['reference'] ?? null,
-                'qr_string'         => $duitkuRes['qr_string'] ?? null,
-                'payment_url'       => $duitkuRes['payment_url'] ?? null,
-                'va_number'         => $duitkuRes['va_number'] ?? null,
+                'payment_gateway'   => $gatewayRes['payment_gateway'] ?? 'DUITKU',
+                'payment_method'    => $gatewayRes['payment_method'] ?? $paymentMethod,
+                'payment_reference' => $gatewayRes['payment_reference'] ?? null,
+                'qr_string'         => $gatewayRes['qr_string'] ?? null,
+                'payment_url'       => $gatewayRes['payment_url'] ?? null,
+                'va_number'         => $gatewayRes['va_number'] ?? null,
                 'amount'            => $totalAmount,
                 'status'            => ShopOrderPayment::STATUS_PENDING,
-                'raw_response'      => $duitkuRes['raw_response'] ?? null,
+                'raw_response'      => $gatewayRes['raw_response'] ?? null,
             ]);
 
             DB::commit();
 
             return response()->json([
                 'status'  => 'success',
-                'message' => 'Pesanan berhasil dibuat. Silakan lakukan pembayaran via QRIS.',
+                'message' => 'Pesanan berhasil dibuat. Silakan selesaikan pembayaran.',
                 'data'    => [
                     'order_id'              => $order->id,
                     'order_number'          => $order->order_number,
@@ -249,7 +280,9 @@ class ShopOrderController extends Controller
                     'expires_at'            => $order->expires_at ? $order->expires_at->toIso8601String() : null,
                     'payment'               => [
                         'merchant_order_id' => $payment->merchant_order_id,
+                        'payment_gateway'   => $payment->payment_gateway,
                         'payment_method'    => $payment->payment_method,
+                        'snap_token'        => $gatewayRes['snap_token'] ?? null,
                         'qr_string'         => $payment->qr_string,
                         'payment_url'       => $payment->payment_url,
                         'amount'            => $payment->amount,

@@ -60,6 +60,8 @@ use App\Http\Controllers\InsentifController;
 use App\Http\Controllers\ShopOrderController;
 use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\DuitkuPaymentController;
+use App\Http\Controllers\MidtransWebhookController;
+use App\Http\Controllers\AdminPaymentGatewayController;
 use App\Http\Controllers\WalletWithdrawalController;
 use App\Http\Controllers\ScreeningController;
 use App\Http\Controllers\RegionController;
@@ -554,6 +556,19 @@ Route::prefix('v1/shipping')->group(function () {
 });
 
 Route::post('/v1/webhooks/biteship', [ShippingController::class, 'handleBiteshipWebhook']);
+Route::post('/v1/webhooks/midtrans', [MidtransWebhookController::class, 'handleNotification']);
+
+// ==========================================
+// ADMIN PAYMENT GATEWAY MANAGEMENT (MIDTRANS & DUITKU)
+// ==========================================
+Route::prefix('admin')->group(function () {
+    Route::get('/payment-gateways', [AdminPaymentGatewayController::class, 'index']);
+    Route::put('/payment-gateways/{provider}', [AdminPaymentGatewayController::class, 'update']);
+    Route::post('/payment-gateways/{provider}/activate', [AdminPaymentGatewayController::class, 'activate']);
+    Route::post('/payment-gateways/{provider}/test', [AdminPaymentGatewayController::class, 'testConnection']);
+    Route::get('/payments', [AdminPaymentGatewayController::class, 'listPayments']);
+    Route::post('/payments/{paymentId}/sync', [AdminPaymentGatewayController::class, 'syncPaymentStatus']);
+});
 
 // ==========================================
 // DIGITAL WALLET & WITHDRAWALS (ESCROW REKBER)

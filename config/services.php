@@ -70,6 +70,16 @@ return [
         'expiry_period' => (int) env('DUITKU_EXPIRY_PERIOD', 60),
     ],
 
+    'midtrans' => [
+        'env'          => env('MIDTRANS_ENV', 'sandbox'),
+        'merchant_id'  => env('MIDTRANS_MERCHANT_ID', ''),
+        'client_key'   => env('MIDTRANS_CLIENT_KEY', ''),
+        'server_key'   => env('MIDTRANS_SERVER_KEY', ''),
+        'snap_url'     => env('MIDTRANS_SNAP_URL', ''),
+        'api_url'      => env('MIDTRANS_API_URL', ''),
+        'callback_url' => env('MIDTRANS_CALLBACK_URL', ''),
+    ],
+
     'biteship' => [
         'base_url'         => env('BITESHIP_BASE_URL', 'https://api.biteship.com/v1'),
         'api_key'          => env('BITESHIP_API_KEY', ''),
