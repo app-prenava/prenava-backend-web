@@ -389,6 +389,7 @@ Route::prefix('public')->group(function () {
 Route::prefix('dinkes')->middleware(['auth:api'])->group(function () {
     Route::get('/dashboard', [DinkesDashboardController::class, 'index']);
     Route::get('/users', [DinkesDashboardController::class, 'users']);
+    Route::get('/pmb-monitoring', [DinkesDashboardController::class, 'pmbMonitoring']);
 });
 
 // Admin Routes (Protected: role=admin)

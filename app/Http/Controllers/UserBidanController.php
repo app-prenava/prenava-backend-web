@@ -70,6 +70,20 @@ class UserBidanController extends Controller
             $query->withinRadius($lat, $lng, $radiusKm);
         }
 
+        // Optional Kemendagri region filters (regency_code / district_code) for non-GPS discovery
+        if ($request->filled('regency_code') || $request->filled('district_code')) {
+            $regencyCodeFilter = trim((string) $request->query('regency_code', ''));
+            $districtCodeFilter = trim((string) $request->query('district_code', ''));
+            $query->whereHas('bidan.bidanProfile', function ($pq) use ($regencyCodeFilter, $districtCodeFilter) {
+                if ($regencyCodeFilter !== '') {
+                    $pq->where('regency_code', $regencyCodeFilter);
+                }
+                if ($districtCodeFilter !== '') {
+                    $pq->where('district_code', $districtCodeFilter);
+                }
+            });
+        }
+
         // Optional text search across bidan name, practice name, address, regency, district
         if ($request->filled('search')) {
             $search = trim((string) $request->search);

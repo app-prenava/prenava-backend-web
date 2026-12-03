@@ -9,6 +9,7 @@ use App\Models\UserDinkes;
 use App\Models\BidanApplication;
 use App\Models\BidanSubscription;
 use App\Models\HealthScanHistory;
+use App\Models\MaternalTriageScore;
 use App\Models\StuntingPrediction;
 use App\Support\AuthToken;
 use Carbon\Carbon;
@@ -579,6 +580,259 @@ class DinkesDashboardController extends Controller
                 'districts' => $districts,
                 'ibu_hamil' => $ibuHamilList,
                 'bidans' => $bidansList,
+            ],
+        ]);
+    }
+
+    /**
+     * Monitoring tanggung jawab dan beban klinis setiap PMB dalam yurisdiksi Dinkes Kab/Kota
+     * GET /api/dinkes/pmb-monitoring?district_code=...
+     */
+    public function pmbMonitoring(Request $request): JsonResponse
+    {
+        [$userId, $role] = AuthToken::uidRoleOrFail($request);
+
+        if ($role !== 'dinkes') {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Akses ditolak: hanya akun Dinkes yang dapat mengakses data pengawasan PMB.',
+            ], 403);
+        }
+
+        $dinkesProfile = UserDinkes::where('user_id', $userId)->first();
+        if (! $dinkesProfile || empty($dinkesProfile->regency_code)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Akun Dinkes belum terhubung ke Kabupaten/Kota. Hubungi Admin Prenava untuk menetapkan wilayah.',
+            ], 422);
+        }
+
+        $regency = Regency::with('province')->find($dinkesProfile->regency_code);
+        if (! $regency) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Kode wilayah Kabupaten/Kota tidak ditemukan di master wilayah.',
+            ], 422);
+        }
+
+        $regencyCode = $regency->code;
+        $districtFilter = trim((string) $request->query('district_code', ''));
+
+        $districts = District::where('regency_code', $regencyCode)
+            ->orderBy('name')
+            ->get(['code', 'name']);
+        $districtNameByCode = $districts->pluck('name', 'code')->all();
+
+        $pmbQuery = DB::table('users')
+            ->join('bidan_profile', 'bidan_profile.user_id', '=', 'users.user_id')
+            ->where('users.role', 'bidan')
+            ->where('bidan_profile.regency_code', $regencyCode);
+
+        if ($districtFilter !== '') {
+            $pmbQuery->where('bidan_profile.district_code', $districtFilter);
+        }
+
+        $pmbRows = $pmbQuery
+            ->orderBy('bidan_profile.tempat_praktik')
+            ->select([
+                'users.user_id',
+                'users.name',
+                'users.email',
+                'users.is_active',
+                'bidan_profile.tempat_praktik',
+                'bidan_profile.alamat_praktik',
+                'bidan_profile.district_code',
+                'bidan_profile.kecamatan_tempat_praktik',
+                'bidan_profile.telepon_tempat_praktik',
+                'bidan_profile.str_number',
+                'bidan_profile.sip_number',
+                'bidan_profile.is_verified_partner',
+            ])
+            ->get();
+
+        $pmbIds = $pmbRows->pluck('user_id')->all();
+        $today = Carbon::today()->toDateString();
+        $monthStart = Carbon::now()->startOfMonth()->toDateTimeString();
+
+        // Active subscriptions with end_date
+        $subByUser = [];
+        if (! empty($pmbIds)) {
+            $subs = DB::table('bidan_subscriptions')
+                ->whereIn('user_id', $pmbIds)
+                ->where('status', BidanSubscription::STATUS_ACTIVE)
+                ->whereDate('end_date', '>=', $today)
+                ->orderBy('end_date', 'desc')
+                ->get(['user_id', 'end_date']);
+            foreach ($subs as $s) {
+                if (! isset($subByUser[$s->user_id])) {
+                    $subByUser[$s->user_id] = $s->end_date;
+                }
+            }
+        }
+
+        // Binaan patients per PMB (from appointments) + monthly appointment counts
+        $binaanByPmb = [];
+        $monthlyAncByPmb = [];
+        $allBinaanPatientIds = [];
+
+        if (! empty($pmbIds)) {
+            $appointments = DB::table('appointments')
+                ->join('users', 'users.user_id', '=', 'appointments.user_id')
+                ->whereIn('appointments.bidan_id', $pmbIds)
+                ->whereNotIn('appointments.status', ['cancelled', 'rejected'])
+                ->where('users.role', 'ibu_hamil')
+                ->select([
+                    'appointments.bidan_id',
+                    'appointments.user_id',
+                    'appointments.created_at',
+                ])
+                ->get();
+
+            foreach ($appointments as $apt) {
+                $binaanByPmb[$apt->bidan_id][$apt->user_id] = true;
+                $allBinaanPatientIds[$apt->user_id] = true;
+                if ($apt->created_at >= $monthStart) {
+                    $monthlyAncByPmb[$apt->bidan_id] = ($monthlyAncByPmb[$apt->bidan_id] ?? 0) + 1;
+                }
+            }
+        }
+
+        // Latest triage score for each binaan patient
+        $latestTriageByPatient = [];
+        $patientNames = [];
+        $patientGestation = [];
+
+        $patientIdList = array_keys($allBinaanPatientIds);
+        if (! empty($patientIdList)) {
+            $patientNames = DB::table('users')
+                ->whereIn('user_id', $patientIdList)
+                ->pluck('name', 'user_id')
+                ->all();
+
+            $pregs = DB::table('pregnancies')
+                ->whereIn('user_id', $patientIdList)
+                ->where('status', 'ongoing')
+                ->orderBy('created_at', 'desc')
+                ->get(['user_id', 'gestational_age_weeks']);
+            foreach ($pregs as $p) {
+                if (! isset($patientGestation[$p->user_id])) {
+                    $patientGestation[$p->user_id] = $p->gestational_age_weeks;
+                }
+            }
+
+            $scores = MaternalTriageScore::whereIn('user_id', $patientIdList)
+                ->orderBy('calculated_at', 'desc')
+                ->orderBy('id', 'desc')
+                ->get(['user_id', 'triage_category', 'triage_score', 'primary_alert', 'calculated_at']);
+
+            foreach ($scores as $sc) {
+                if (! isset($latestTriageByPatient[$sc->user_id])) {
+                    $latestTriageByPatient[$sc->user_id] = $sc;
+                }
+            }
+        }
+
+        $totalVerified = 0;
+        $totalBinaan = 0;
+        $totalRedCases = 0;
+
+        $pmbsFormatted = $pmbRows->map(function ($pmb) use (
+            $districtNameByCode,
+            $subByUser,
+            $binaanByPmb,
+            $monthlyAncByPmb,
+            $latestTriageByPatient,
+            $patientNames,
+            $patientGestation,
+            &$totalVerified,
+            &$totalBinaan,
+            &$totalRedCases
+        ) {
+            $subEndDate = $subByUser[$pmb->user_id] ?? null;
+            $hasActiveSub = $subEndDate !== null;
+            $hasLegalDocs = ! empty($pmb->str_number) && ! empty($pmb->sip_number);
+            $isVerified = (bool) $pmb->is_verified_partner || ($hasActiveSub && $hasLegalDocs);
+            if ($isVerified) {
+                $totalVerified++;
+            }
+
+            $patientIds = array_keys($binaanByPmb[$pmb->user_id] ?? []);
+            $binaanCount = count($patientIds);
+            $totalBinaan += $binaanCount;
+
+            $redCount = 0;
+            $yellowCount = 0;
+            $greenCount = 0;
+            $redCases = [];
+
+            foreach ($patientIds as $pid) {
+                $sc = $latestTriageByPatient[$pid] ?? null;
+                if (! $sc) {
+                    continue;
+                }
+                if ($sc->triage_category === MaternalTriageScore::CATEGORY_RED) {
+                    $redCount++;
+                    $totalRedCases++;
+                    $redCases[] = [
+                        'user_id'               => $pid,
+                        'patient_name'          => $patientNames[$pid] ?? ('Pasien #' . $pid),
+                        'gestational_age_weeks' => $patientGestation[$pid] ?? null,
+                        'triage_score'          => (float) $sc->triage_score,
+                        'primary_alert'         => $sc->primary_alert,
+                        'calculated_at'         => $sc->calculated_at?->toIso8601String(),
+                    ];
+                } elseif ($sc->triage_category === MaternalTriageScore::CATEGORY_YELLOW) {
+                    $yellowCount++;
+                } elseif ($sc->triage_category === MaternalTriageScore::CATEGORY_GREEN) {
+                    $greenCount++;
+                }
+            }
+
+            return [
+                'bidan_id'                => $pmb->user_id,
+                'name'                    => $pmb->name,
+                'email'                   => $pmb->email,
+                'tempat_praktik'          => $pmb->tempat_praktik ?: $pmb->name,
+                'alamat_praktik'          => $pmb->alamat_praktik,
+                'district_code'           => $pmb->district_code,
+                'district_name'           => ($pmb->district_code && isset($districtNameByCode[$pmb->district_code]))
+                    ? $districtNameByCode[$pmb->district_code]
+                    : ($pmb->kecamatan_tempat_praktik ?: '-'),
+                'phone'                   => $pmb->telepon_tempat_praktik,
+                'str_number'              => $pmb->str_number,
+                'sip_number'              => $pmb->sip_number,
+                'is_active'               => (bool) $pmb->is_active,
+                'is_verified_partner'     => $isVerified,
+                'has_active_subscription' => $hasActiveSub,
+                'subscription_end_date'   => $subEndDate,
+                'binaan_patients_count'   => $binaanCount,
+                'monthly_anc_count'       => $monthlyAncByPmb[$pmb->user_id] ?? 0,
+                'triage_summary'          => [
+                    'red'    => $redCount,
+                    'yellow' => $yellowCount,
+                    'green'  => $greenCount,
+                ],
+                'red_cases'               => $redCases,
+            ];
+        })->values();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'region' => [
+                    'province_code' => $regency->province_code,
+                    'province_name' => $regency->province?->name,
+                    'regency_code'  => $regency->code,
+                    'regency_name'  => $regency->name,
+                ],
+                'districts' => $districts,
+                'summary' => [
+                    'total_pmb'             => $pmbsFormatted->count(),
+                    'total_pmb_verified'    => $totalVerified,
+                    'total_binaan_patients' => $totalBinaan,
+                    'total_red_cases'       => $totalRedCases,
+                ],
+                'pmbs' => $pmbsFormatted,
             ],
         ]);
     }

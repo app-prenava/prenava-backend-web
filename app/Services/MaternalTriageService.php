@@ -213,21 +213,30 @@ class MaternalTriageService
     }
 
     /**
-     * Mengambil seluruh antrean triase pasien Bidan terurut descending
-     * (Pasien MERAH selalu berada di urutan teratas)
+     * Mengambil antrean triase pasien Bidan terurut descending
+     * (Pasien MERAH selalu berada di urutan teratas).
+     * Jika $allowedUserIds diberikan, hanya pasien pada daftar tersebut yang dimuat.
+     *
+     * @param array<int>|null $allowedUserIds
      */
-    public function getTriageQueue(): Collection
+    public function getTriageQueue(?array $allowedUserIds = null): Collection
     {
-        // Ambil ID seluruh pasien ibu hamil yang memiliki riwayat triase
-        $userIds = MaternalTriageScore::select('user_id')
-            ->distinct()
-            ->pluck('user_id');
+        if ($allowedUserIds !== null && empty($allowedUserIds)) {
+            return collect();
+        }
+
+        // Ambil ID pasien ibu hamil yang memiliki riwayat triase sesuai cakupan
+        $userIdQuery = MaternalTriageScore::select('user_id')->distinct();
+        if ($allowedUserIds !== null) {
+            $userIdQuery->whereIn('user_id', $allowedUserIds);
+        }
+        $userIds = $userIdQuery->pluck('user_id');
 
         $queue = collect();
 
         foreach ($userIds as $uid) {
             $latestScore = MaternalTriageScore::where('user_id', $uid)
-                ->with(['user', 'pregnancy'])
+                ->with(['user.userProfile', 'pregnancy'])
                 ->latest('calculated_at')
                 ->first();
 

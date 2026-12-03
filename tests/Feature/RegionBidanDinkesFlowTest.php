@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\Appointment;
 use App\Models\BidanApplication;
 use App\Models\BidanLocation;
 use App\Models\BidanProfile;
 use App\Models\BidanSubscription;
 use App\Models\HealthScanHistory;
+use App\Models\MaternalTriageScore;
 use App\Models\StuntingPrediction;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
@@ -298,5 +300,221 @@ class RegionBidanDinkesFlowTest extends TestCase
             ->assertJsonPath('data.risk_distribution.anemia.anemia', 1)
             ->assertJsonPath('data.risk_distribution.anemia.non_anemia', 0)
             ->assertJsonPath('data.risk_distribution.stunting.tinggi', 1);
+    }
+
+    public function test_bidan_triage_is_strictly_scoped_and_dinkes_pmb_monitoring_isolated(): void
+    {
+        $this->seedMinimalRegions();
+
+        // Create Bidan Bandung (3273)
+        $bidanBandung = User::create([
+            'name' => 'Bidan Tati Bandung',
+            'email' => 'tati.bandung@example.com',
+            'password' => Hash::make('secret1234'),
+            'role' => 'bidan',
+            'is_active' => true,
+        ]);
+        BidanProfile::create([
+            'user_id' => $bidanBandung->user_id,
+            'photo' => '',
+            'tempat_praktik' => 'PMB Bidan Tati',
+            'alamat_praktik' => 'Jl. Dago No. 10',
+            'provinsi_tempat_praktik' => 'Jawa Barat',
+            'province_code' => '32',
+            'kota_tempat_praktik' => 'Kota Bandung',
+            'regency_code' => '3273',
+            'kecamatan_tempat_praktik' => 'Coblong',
+            'district_code' => '327302',
+            'telepon_tempat_praktik' => '081234567891',
+            'spesialisasi' => 'Kebidanan',
+            'str_number' => 'STR-BDG-001',
+            'sip_number' => 'SIP-BDG-001',
+            'is_verified_partner' => true,
+        ]);
+
+        // Create Bidan Surabaya (3578) -> must not leak into Dinkes Bandung
+        $bidanSurabaya = User::create([
+            'name' => 'Bidan Rina Surabaya',
+            'email' => 'rina.sby@example.com',
+            'password' => Hash::make('secret1234'),
+            'role' => 'bidan',
+            'is_active' => true,
+        ]);
+        BidanProfile::create([
+            'user_id' => $bidanSurabaya->user_id,
+            'photo' => '',
+            'tempat_praktik' => 'PMB Bidan Rina',
+            'alamat_praktik' => 'Jl. Basuki Rahmat',
+            'provinsi_tempat_praktik' => 'Jawa Timur',
+            'province_code' => '35',
+            'kota_tempat_praktik' => 'Kota Surabaya',
+            'regency_code' => '3578',
+            'kecamatan_tempat_praktik' => 'Tegalsari',
+            'district_code' => '357801',
+            'telepon_tempat_praktik' => '081234567892',
+            'spesialisasi' => 'Kebidanan',
+            'str_number' => 'STR-SBY-001',
+            'sip_number' => 'SIP-SBY-001',
+            'is_verified_partner' => true,
+        ]);
+
+        // Create Dinkes Bandung (3273)
+        $dinkesBandung = User::create([
+            'name' => 'Dinkes Kota Bandung',
+            'email' => 'dinkes.bdg2@example.com',
+            'password' => Hash::make('secret1234'),
+            'role' => 'dinkes',
+            'is_active' => true,
+        ]);
+        UserDinkes::create([
+            'user_id' => $dinkesBandung->user_id,
+            'photo' => '',
+            'jabatan' => 'Kepala Seksi KIA',
+            'nip' => '198001012005011001',
+            'province_code' => '32',
+            'regency_code' => '3273',
+        ]);
+
+        // Patient 1: Bandung (binaan Bidan Tati, RED triage)
+        $ibuBinaan = User::create([
+            'name' => 'Ibu Binaan Bandung',
+            'email' => 'binaan.bdg@example.com',
+            'password' => Hash::make('secret1234'),
+            'role' => 'ibu_hamil',
+            'is_active' => true,
+        ]);
+        UserProfile::create([
+            'user_id' => $ibuBinaan->user_id,
+            'photo' => '',
+            'provinsi' => 'Jawa Barat',
+            'province_code' => '32',
+            'kota' => 'Kota Bandung',
+            'regency_code' => '3273',
+            'kecamatan' => 'Coblong',
+            'district_code' => '327302',
+        ]);
+        Appointment::create([
+            'user_id' => $ibuBinaan->user_id,
+            'bidan_id' => $bidanBandung->user_id,
+            'requested_date' => now()->toDateString(),
+            'requested_time' => '09:00',
+            'status' => 'accepted',
+        ]);
+        MaternalTriageScore::create([
+            'user_id' => $ibuBinaan->user_id,
+            'triage_score' => 0.85,
+            'triage_category' => MaternalTriageScore::CATEGORY_RED,
+            'stunting_score' => 0.30,
+            'anemia_score' => 0.25,
+            'bp_score' => 0.20,
+            'plate_score' => 0.10,
+            'primary_alert' => 'Risiko Stunting Tinggi & Anemia',
+            'suggested_action' => 'Rujuk segera',
+            'calculated_at' => now(),
+        ]);
+
+        // Patient 2: Bandung (same regency, NOT binaan Bidan Tati, YELLOW triage)
+        $ibuWilayah = User::create([
+            'name' => 'Ibu Wilayah Bandung',
+            'email' => 'wilayah.bdg@example.com',
+            'password' => Hash::make('secret1234'),
+            'role' => 'ibu_hamil',
+            'is_active' => true,
+        ]);
+        UserProfile::create([
+            'user_id' => $ibuWilayah->user_id,
+            'photo' => '',
+            'provinsi' => 'Jawa Barat',
+            'province_code' => '32',
+            'kota' => 'Kota Bandung',
+            'regency_code' => '3273',
+            'kecamatan' => 'Sukasari',
+            'district_code' => '327301',
+        ]);
+        MaternalTriageScore::create([
+            'user_id' => $ibuWilayah->user_id,
+            'triage_score' => 0.55,
+            'triage_category' => MaternalTriageScore::CATEGORY_YELLOW,
+            'stunting_score' => 0.20,
+            'anemia_score' => 0.15,
+            'bp_score' => 0.10,
+            'plate_score' => 0.10,
+            'primary_alert' => 'Pantauan Gizi',
+            'suggested_action' => 'Konseling Gizi',
+            'calculated_at' => now(),
+        ]);
+
+        // Patient 3: Surabaya (cross-region -> MUST NEVER appear for Bidan Bandung)
+        $ibuSurabaya = User::create([
+            'name' => 'Ibu Surabaya Triage',
+            'email' => 'sby.triage@example.com',
+            'password' => Hash::make('secret1234'),
+            'role' => 'ibu_hamil',
+            'is_active' => true,
+        ]);
+        UserProfile::create([
+            'user_id' => $ibuSurabaya->user_id,
+            'photo' => '',
+            'provinsi' => 'Jawa Timur',
+            'province_code' => '35',
+            'kota' => 'Kota Surabaya',
+            'regency_code' => '3578',
+            'kecamatan' => 'Tegalsari',
+            'district_code' => '357801',
+        ]);
+        MaternalTriageScore::create([
+            'user_id' => $ibuSurabaya->user_id,
+            'triage_score' => 0.90,
+            'triage_category' => MaternalTriageScore::CATEGORY_RED,
+            'stunting_score' => 0.35,
+            'anemia_score' => 0.30,
+            'bp_score' => 0.15,
+            'plate_score' => 0.10,
+            'primary_alert' => 'Kritis Surabaya',
+            'suggested_action' => 'Rujuk RSUD Surabaya',
+            'calculated_at' => now(),
+        ]);
+
+        $bidanToken = $this->issueToken($bidanBandung);
+
+        // 1. Default scope=binaan -> ONLY Ibu Binaan Bandung
+        $this->withHeader('Authorization', "Bearer {$bidanToken}")
+            ->getJson('/api/bidan/patients/triage')
+            ->assertOk()
+            ->assertJsonPath('scope_info.active_scope', 'binaan')
+            ->assertJsonPath('scope_info.regency_code', '3273')
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.user_id', $ibuBinaan->user_id);
+
+        // 2. scope=wilayah -> Ibu Binaan + Ibu Wilayah Bandung, NEVER Ibu Surabaya
+        $this->withHeader('Authorization', "Bearer {$bidanToken}")
+            ->getJson('/api/bidan/patients/triage?scope=wilayah')
+            ->assertOk()
+            ->assertJsonPath('scope_info.active_scope', 'wilayah')
+            ->assertJsonCount(2, 'data');
+
+        // 3. Cross-region detail access -> 403 Forbidden
+        $this->withHeader('Authorization', "Bearer {$bidanToken}")
+            ->getJson("/api/bidan/patients/{$ibuSurabaya->user_id}/triage-detail")
+            ->assertStatus(403);
+
+        // 4. Same-region detail access -> 200 OK
+        $this->withHeader('Authorization', "Bearer {$bidanToken}")
+            ->getJson("/api/bidan/patients/{$ibuBinaan->user_id}/triage-detail")
+            ->assertOk()
+            ->assertJsonPath('patient.user_id', $ibuBinaan->user_id);
+
+        // 5. Dinkes Bandung PMB Monitoring -> ONLY PMB Bidan Tati (3273) with 1 binaan & 1 RED case
+        $dinkesToken = $this->issueToken($dinkesBandung);
+        $this->withHeader('Authorization', "Bearer {$dinkesToken}")
+            ->getJson('/api/dinkes/pmb-monitoring')
+            ->assertOk()
+            ->assertJsonPath('data.region.regency_code', '3273')
+            ->assertJsonPath('data.summary.total_pmb', 1)
+            ->assertJsonPath('data.summary.total_binaan_patients', 1)
+            ->assertJsonPath('data.summary.total_red_cases', 1)
+            ->assertJsonPath('data.pmbs.0.tempat_praktik', 'PMB Bidan Tati')
+            ->assertJsonPath('data.pmbs.0.triage_summary.red', 1)
+            ->assertJsonPath('data.pmbs.0.red_cases.0.patient_name', 'Ibu Binaan Bandung');
     }
 }

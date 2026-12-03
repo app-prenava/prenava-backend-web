@@ -2,12 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Appointment;
+use App\Models\BidanProfile;
+use App\Models\District;
 use App\Models\MaternalTriageScore;
+use App\Models\Regency;
 use App\Models\User;
 use App\Services\MaternalTriageService;
 use App\Support\AuthToken;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class BidanTriageController extends Controller
 {
@@ -19,8 +25,78 @@ class BidanTriageController extends Controller
     }
 
     /**
+     * Mengambil daftar ID pasien binaan aktif/historis dari suatu PMB (Bidan)
+     *
+     * @return array<int>
+     */
+    private function getBinaanUserIds(int $bidanId): array
+    {
+        $fromAppointments = Appointment::where('bidan_id', $bidanId)
+            ->whereNotIn('status', ['cancelled', 'rejected'])
+            ->distinct()
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $fromConsents = DB::table('appointment_consents')
+            ->where('bidan_id', $bidanId)
+            ->distinct()
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return array_values(array_unique(array_merge($fromAppointments, $fromConsents)));
+    }
+
+    /**
+     * Mengambil daftar ID pasien ibu hamil aktif di Kabupaten/Kota kerja PMB
+     *
+     * @return array<int>
+     */
+    private function getWilayahUserIds(string $regencyCode, ?string $districtCode = null): array
+    {
+        $query = DB::table('users')
+            ->join('user_profile', 'user_profile.user_id', '=', 'users.user_id')
+            ->where('users.role', 'ibu_hamil')
+            ->where('users.is_active', true)
+            ->where('user_profile.regency_code', $regencyCode);
+
+        if ($districtCode) {
+            $query->where('user_profile.district_code', $districtCode);
+        }
+
+        return $query->distinct()
+            ->pluck('users.user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Validasi apakah Bidan berwenang mengakses detail klinis pasien tertentu
+     * (pasien binaan PMB atau berdomisili di Kabupaten/Kota kerja PMB yang sama)
+     */
+    private function canBidanAccessPatient(int $bidanId, int $patientUserId): bool
+    {
+        $binaanIds = $this->getBinaanUserIds($bidanId);
+        if (in_array($patientUserId, $binaanIds, true)) {
+            return true;
+        }
+
+        $bidanProfile = BidanProfile::where('user_id', $bidanId)->first();
+        if (! $bidanProfile || empty($bidanProfile->regency_code)) {
+            return false;
+        }
+
+        $patientRegencyCode = DB::table('user_profile')
+            ->where('user_id', $patientUserId)
+            ->value('regency_code');
+
+        return ! empty($patientRegencyCode) && $patientRegencyCode === $bidanProfile->regency_code;
+    }
+
+    /**
      * Mengambil daftar antrean triase pasien Bidan terurut berdasarkan prioritas kegawatan
-     * GET /api/bidan/patients/triage
+     * GET /api/bidan/patients/triage?scope=binaan|wilayah
      */
     public function getTriageQueue(Request $request): JsonResponse
     {
@@ -34,7 +110,60 @@ class BidanTriageController extends Controller
             ], 403);
         }
 
-        $queue = $this->triageService->getTriageQueue();
+        $requestedScope = strtolower(trim((string) $request->query('scope', 'binaan')));
+        if (! in_array($requestedScope, ['binaan', 'wilayah'], true)) {
+            $requestedScope = 'binaan';
+        }
+
+        $allowedUserIds = null;
+        $scopeInfo = [
+            'active_scope'  => $role === 'admin' ? 'all' : $requestedScope,
+            'regency_code'  => null,
+            'regency_name'  => null,
+            'district_code' => null,
+            'district_name' => null,
+            'practice_name' => null,
+        ];
+
+        if ($role === 'bidan') {
+            $bidanProfile = BidanProfile::where('user_id', $userId)->first();
+            if (! $bidanProfile || empty($bidanProfile->regency_code)) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Profil wilayah kerja PMB belum lengkap. Mohon lengkapi Kabupaten/Kota pada profil praktik Bidan terlebih dahulu.',
+                ], 422);
+            }
+
+            $regency = Regency::find($bidanProfile->regency_code);
+            $district = ! empty($bidanProfile->district_code)
+                ? District::find($bidanProfile->district_code)
+                : null;
+
+            $scopeInfo = [
+                'active_scope'  => $requestedScope,
+                'regency_code'  => $bidanProfile->regency_code,
+                'regency_name'  => $regency?->name ?? $bidanProfile->kota_tempat_praktik,
+                'district_code' => $bidanProfile->district_code,
+                'district_name' => $district?->name ?? $bidanProfile->kecamatan_tempat_praktik,
+                'practice_name' => $bidanProfile->tempat_praktik,
+            ];
+
+            if ($requestedScope === 'wilayah') {
+                $districtFilter = $request->boolean('district_only') ? $bidanProfile->district_code : null;
+                $allowedUserIds = $this->getWilayahUserIds($bidanProfile->regency_code, $districtFilter);
+            } else {
+                $allowedUserIds = $this->getBinaanUserIds($userId);
+            }
+        } elseif ($role === 'admin' && $request->filled('regency_code')) {
+            $adminRegencyCode = trim((string) $request->query('regency_code'));
+            $regency = Regency::find($adminRegencyCode);
+            $scopeInfo['active_scope'] = 'regency';
+            $scopeInfo['regency_code'] = $adminRegencyCode;
+            $scopeInfo['regency_name'] = $regency?->name;
+            $allowedUserIds = $this->getWilayahUserIds($adminRegencyCode);
+        }
+
+        $queue = $this->triageService->getTriageQueue($allowedUserIds);
 
         $redCount    = $queue->where('triage_category', MaternalTriageScore::CATEGORY_RED)->count();
         $yellowCount = $queue->where('triage_category', MaternalTriageScore::CATEGORY_YELLOW)->count();
@@ -43,13 +172,16 @@ class BidanTriageController extends Controller
         $formatted = $queue->map(function (MaternalTriageScore $score) {
             $user = $score->user;
             $pregnancy = $score->pregnancy;
+            $profile = $user?->userProfile;
 
             return [
                 'triage_id'             => $score->id,
                 'user_id'               => $score->user_id,
                 'patient_name'          => $user ? $user->name : 'Pasien #' . $score->user_id,
                 'patient_email'         => $user ? $user->email : null,
-                'phone'                 => $user?->userProfile?->no_telepon,
+                'phone'                 => $profile?->no_telepon,
+                'district_name'         => $profile?->kecamatan,
+                'regency_name'          => $profile?->kota,
                 'gestational_age_weeks' => $pregnancy?->gestational_age_weeks,
                 'pregnancy_status'      => $pregnancy?->status ?? 'ongoing',
                 'triage_score'          => (float) $score->triage_score,
@@ -76,6 +208,7 @@ class BidanTriageController extends Controller
 
         return response()->json([
             'status'         => 'success',
+            'scope_info'     => $scopeInfo,
             'total_patients' => $formatted->count(),
             'summary'        => [
                 'critical_red'    => $redCount,
@@ -96,6 +229,13 @@ class BidanTriageController extends Controller
 
         if (! in_array($role, ['bidan', 'admin'])) {
             return response()->json(['status' => 'error', 'message' => 'Akses ditolak.'], 403);
+        }
+
+        if ($role === 'bidan' && ! $this->canBidanAccessPatient($authId, $userId)) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Akses ditolak: pasien berada di luar wilayah kerja dan daftar binaan PMB Anda.',
+            ], 403);
         }
 
         $user = User::with(['userProfile', 'pregnancies'])->find($userId);
@@ -157,6 +297,13 @@ class BidanTriageController extends Controller
 
         if (! in_array($role, ['bidan', 'admin'])) {
             return response()->json(['status' => 'error', 'message' => 'Akses ditolak.'], 403);
+        }
+
+        if ($role === 'bidan' && ! $this->canBidanAccessPatient($authId, $userId)) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Akses ditolak: pasien berada di luar wilayah kerja dan daftar binaan PMB Anda.',
+            ], 403);
         }
 
         try {
