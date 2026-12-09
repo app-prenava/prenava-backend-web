@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use App\Models\ShopProduct;
@@ -159,7 +160,7 @@ class ShopOrderController extends Controller
             $totalAmount = $totalProductsAmount + $shippingCost + $platformFee;
 
             $orderNumber = ShopOrder::generateOrderNumber();
-            $handshakePin = ShopOrder::generateHandshakePin();
+            $handshakePin = $isNational ? null : ShopOrder::generateHandshakePin();
 
             // 5. Potong stok langsung untuk reservasi
             $product->decrement('stock', $quantity);
@@ -631,7 +632,21 @@ class ShopOrderController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Akses ditolak.'], 403);
         }
 
+        $syncCacheKey = "biteship:track_throttle:{$order->id}";
+        $forceCooldownKey = "biteship:track_force_cooldown:{$order->id}";
+        $syncedAtKey = "biteship:track_synced_at:{$order->id}";
+        $forceRefresh = $request->boolean('force');
+
+        $shouldSync = false;
         if (! empty($order->biteship_order_id)) {
+            if ($forceRefresh && ! Cache::has($forceCooldownKey)) {
+                $shouldSync = true;
+            } elseif (! Cache::has($syncCacheKey)) {
+                $shouldSync = true;
+            }
+        }
+
+        if ($shouldSync) {
             $liveTracking = $this->biteshipService->getTracking($order->biteship_order_id);
             if ($liveTracking) {
                 if (! empty($liveTracking['tracking_number'])) {
@@ -645,7 +660,14 @@ class ShopOrderController extends Controller
                 }
                 $order->save();
             }
+
+            $syncedNow = now()->toIso8601String();
+            Cache::put($syncCacheKey, true, now()->addMinutes(5));
+            Cache::put($forceCooldownKey, true, now()->addSeconds(60));
+            Cache::put($syncedAtKey, $syncedNow, now()->addHours(24));
         }
+
+        $lastSyncedAt = Cache::get($syncedAtKey, $order->updated_at?->toIso8601String());
 
         return response()->json([
             'status' => 'success',
@@ -665,6 +687,7 @@ class ShopOrderController extends Controller
                 'destination_postal_code' => $order->destination_postal_code,
                 'shipped_at'              => $order->shipped_at?->toIso8601String(),
                 'delivered_at'            => $order->delivered_at?->toIso8601String(),
+                'last_synced_at'          => $lastSyncedAt,
             ],
         ]);
     }

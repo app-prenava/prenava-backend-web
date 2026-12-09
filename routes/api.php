@@ -523,8 +523,9 @@ Route::prefix('v1/maternal-rag')->group(function () {
 });
 
 // ==========================================
-// DUITKU PAYMENT GATEWAY (WEBHOOK & RETURN)
+// PAYMENT GATEWAY (ACTIVE INFO, DUITKU WEBHOOK & STATUS)
 // ==========================================
+Route::get('/v1/payment/active-gateway', [DuitkuPaymentController::class, 'getActiveGateway']);
 Route::prefix('v1/payment/duitku')->group(function () {
     Route::post('/callback', [DuitkuPaymentController::class, 'handleCallback']);
     Route::get('/return', [DuitkuPaymentController::class, 'handleReturn']);

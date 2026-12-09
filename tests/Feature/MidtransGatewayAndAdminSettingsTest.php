@@ -101,10 +101,18 @@ class MidtransGatewayAndAdminSettingsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.is_active', true);
 
-        // 4. Buyer checks out product -> uses Midtrans Snap & dynamic platform_fee (2000)
+        // 4. Buyer checks active payment gateway endpoint -> returns MIDTRANS & dynamic platform_fee (no secrets)
         $seller = $this->createVerifiedIbu('Penjual Midtrans', 'seller.mid@example.com');
         $buyer  = $this->createVerifiedIbu('Pembeli Midtrans', 'buyer.mid@example.com');
         $buyerToken = $this->issueToken($buyer);
+
+        $activeGwRes = $this->withHeader('Authorization', "Bearer {$buyerToken}")
+            ->getJson('/api/v1/payment/active-gateway');
+        $activeGwRes->assertOk()
+            ->assertJsonPath('data.provider', 'MIDTRANS')
+            ->assertJsonPath('data.environment', 'sandbox')
+            ->assertJsonPath('data.platform_fee', 2000);
+        $this->assertStringNotContainsString($serverKey, $activeGwRes->getContent());
 
         $product = ShopProduct::create([
             'user_id'          => $seller->user_id,
@@ -233,5 +241,80 @@ class MidtransGatewayAndAdminSettingsTest extends TestCase
         $product->refresh();
         $this->assertEquals(1, $product->stock);
         $this->assertEquals('ACTIVE', $product->status);
+    }
+
+    public function test_check_status_endpoint_supports_midtrans_and_national_courier_without_pin(): void
+    {
+        $serverKey = 'SB-Mid-server-CheckStatusKey999';
+        $setting = PaymentGatewaySetting::create([
+            'provider'     => 'midtrans',
+            'is_active'    => true,
+            'environment'  => 'sandbox',
+            'merchant_id'  => 'G555666777',
+            'platform_fee' => 2500,
+        ]);
+        $setting->setPlainServerKey($serverKey);
+        $setting->save();
+
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token'        => 'snap-token-national-999',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-token-national-999',
+            ], 201),
+            'https://api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code'        => '200',
+                'transaction_status' => 'settlement',
+                'payment_type'       => 'qris',
+            ], 200),
+        ]);
+
+        $seller = $this->createVerifiedIbu('Seller Nat Mid', 'seller.natmid@example.com');
+        $buyer  = $this->createVerifiedIbu('Buyer Nat Mid', 'buyer.natmid@example.com');
+        $buyerToken = $this->issueToken($buyer);
+
+        $product = ShopProduct::create([
+            'user_id'            => $seller->user_id,
+            'product_name'       => 'Tas Perlengkapan Bayi',
+            'category'           => 'Perlengkapan Bayi',
+            'price'              => 180000,
+            'stock'              => 3,
+            'weight_gram'        => 800,
+            'origin_postal_code' => '40132',
+            'shipping_methods'   => 'COD_PMB,NATIONAL_COURIER',
+            'status'             => 'ACTIVE',
+            'photo'              => 'shop/default.png',
+        ]);
+
+        $checkoutRes = $this->withHeader('Authorization', "Bearer {$buyerToken}")
+            ->postJson('/api/v1/shop/orders/checkout', [
+                'product_id'              => $product->product_id,
+                'quantity'                => 1,
+                'shipping_method'         => 'NATIONAL_COURIER',
+                'courier_code'            => 'jne',
+                'courier_service'         => 'reg',
+                'shipping_cost'           => 18000,
+                'recipient_name'          => 'Ibu Buyer',
+                'recipient_phone'         => '081234567890',
+                'destination_address'     => 'Jl. Merdeka No. 1, Bandung',
+                'destination_postal_code' => '40111',
+            ]);
+
+        $checkoutRes->assertStatus(201)
+            ->assertJsonPath('data.payment.payment_gateway', 'MIDTRANS');
+        $this->assertNull($checkoutRes->json('data.handshake_pin'));
+
+        $orderNumber = (string) $checkoutRes->json('data.order_number');
+
+        $statusRes = $this->withHeader('Authorization', "Bearer {$buyerToken}")
+            ->getJson("/api/v1/payment/duitku/check-status/{$orderNumber}");
+
+        $statusRes->assertOk()
+            ->assertJsonPath('data.is_paid', true)
+            ->assertJsonPath('data.order_status', ShopOrder::STATUS_PAID)
+            ->assertJsonPath('data.payment_gateway', 'MIDTRANS');
+        $this->assertNull($statusRes->json('data.handshake_pin'));
+
+        $sellerWallet = Wallet::where('user_id', $seller->user_id)->firstOrFail();
+        $this->assertEquals(180000.0, (float) $sellerWallet->balance_pending);
     }
 }

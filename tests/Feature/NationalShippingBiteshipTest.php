@@ -132,12 +132,14 @@ class NationalShippingBiteshipTest extends TestCase
 
         $this->assertEquals($expectedTotal, (float) $checkoutRes->json('data.total_amount'));
         $this->assertEquals('NATIONAL_COURIER', $checkoutRes->json('data.shipping_method'));
+        $this->assertNull($checkoutRes->json('data.handshake_pin'));
 
         // 4. Simulate sandbox payment -> status becomes PAID (not READY_FOR_PICKUP) and escrow held
         $payRes = $this->withHeader('Authorization', "Bearer {$buyerToken}")
             ->postJson("/api/v1/payment/duitku/simulate-sandbox-pay/{$orderNumber}");
         $payRes->assertOk()
             ->assertJsonPath('data.status', ShopOrder::STATUS_PAID);
+        $this->assertNull($payRes->json('data.handshake_pin'));
 
         $sellerWallet = Wallet::where('user_id', $seller->user_id)->firstOrFail();
         $this->assertEquals(200000.0, (float) $sellerWallet->balance_pending);
@@ -167,12 +169,13 @@ class NationalShippingBiteshipTest extends TestCase
         $this->assertEquals(ShopOrder::STATUS_DELIVERED, $order->status);
         $this->assertNotNull($order->delivered_at);
 
-        // 7. Buyer checks tracking
+        // 7. Buyer checks tracking (includes last_synced_at cache timestamp)
         $trackRes = $this->withHeader('Authorization', "Bearer {$buyerToken}")
             ->getJson("/api/v1/shop/orders/{$orderId}/tracking");
         $trackRes->assertOk()
             ->assertJsonPath('data.tracking_number', $trackingNumber)
             ->assertJsonPath('data.shipping_status', 'delivered');
+        $this->assertNotEmpty($trackRes->json('data.last_synced_at'));
 
         // 8. Buyer confirms delivery -> order COMPLETED and escrow released to balance_available
         $confirmRes = $this->withHeader('Authorization', "Bearer {$buyerToken}")

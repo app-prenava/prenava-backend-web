@@ -10,17 +10,49 @@ use App\Models\ShopOrder;
 use App\Models\ShopOrderPayment;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
+use App\Models\PaymentGatewaySetting;
 use App\Services\DuitkuService;
+use App\Services\Payments\PaymentGatewayManager;
 use App\Support\AuthToken;
 use Exception;
 
 class DuitkuPaymentController extends Controller
 {
     protected DuitkuService $duitkuService;
+    protected PaymentGatewayManager $paymentGatewayManager;
 
-    public function __construct(DuitkuService $duitkuService)
-    {
+    public function __construct(
+        DuitkuService $duitkuService,
+        PaymentGatewayManager $paymentGatewayManager
+    ) {
         $this->duitkuService = $duitkuService;
+        $this->paymentGatewayManager = $paymentGatewayManager;
+    }
+
+    /**
+     * GET /api/v1/payment/active-gateway
+     * Mengembalikan informasi non-rahasia payment gateway yang sedang aktif untuk aplikasi mobile.
+     */
+    public function getActiveGateway(Request $request): JsonResponse
+    {
+        AuthToken::assertRoleFresh($request, ['ibu_hamil', 'admin']);
+
+        $active = $this->paymentGatewayManager->getActiveSetting();
+        $provider = $active?->provider ?? PaymentGatewaySetting::PROVIDER_DUITKU;
+        $environment = $active?->environment ?? config('services.duitku.env', 'sandbox');
+        $platformFee = $this->paymentGatewayManager->getActivePlatformFee();
+        $enabledChannels = $active?->enabled_channels ?? [];
+
+        return response()->json([
+            'status' => 'success',
+            'data'   => [
+                'provider'         => strtoupper($provider),
+                'display_name'     => $active?->display_name ?? (strtolower($provider) === 'midtrans' ? 'Midtrans' : 'Duitku'),
+                'environment'      => $environment,
+                'platform_fee'     => $platformFee,
+                'enabled_channels' => is_array($enabledChannels) ? $enabledChannels : [],
+            ],
+        ]);
     }
 
     /**
@@ -149,11 +181,19 @@ class DuitkuPaymentController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Pesanan tidak ditemukan.'], 404);
         }
 
-        // Jika status lokal masih PENDING_PAYMENT, lakukan query status langsung ke Duitku
+        // Jika status lokal masih PENDING_PAYMENT, lakukan query status langsung ke gateway yang sesuai (Midtrans / Duitku)
         if ($order->status === ShopOrder::STATUS_PENDING_PAYMENT) {
-            $duitkuCheck = $this->duitkuService->checkTransactionStatus($orderNumber);
+            $provider = strtolower((string) ($order->payment->payment_gateway ?? PaymentGatewaySetting::PROVIDER_DUITKU));
+            $driver = $this->paymentGatewayManager->driver($provider);
+            $gatewayCheck = $driver->checkTransactionStatus($orderNumber);
 
-            if ($duitkuCheck['success'] && $duitkuCheck['is_paid']) {
+            $isGatewayPaid = ! empty($gatewayCheck['success'])
+                && (
+                    ($gatewayCheck['status'] ?? null) === ShopOrderPayment::STATUS_SUCCESS
+                    || ! empty($gatewayCheck['is_paid'])
+                );
+
+            if ($isGatewayPaid) {
                 try {
                     DB::beginTransaction();
 
@@ -161,11 +201,13 @@ class DuitkuPaymentController extends Controller
                         $order->payment->update([
                             'status'       => ShopOrderPayment::STATUS_SUCCESS,
                             'paid_at'      => now(),
-                            'raw_response' => array_merge((array)$order->payment->raw_response, $duitkuCheck['raw_response'] ?? []),
+                            'raw_response' => array_merge((array) $order->payment->raw_response, (array) ($gatewayCheck['raw_response'] ?? [])),
                         ]);
                     }
 
-                    $order->status = ShopOrder::STATUS_READY_FOR_PICKUP;
+                    $order->status = $order->isNationalCourier()
+                        ? ShopOrder::STATUS_PAID
+                        : ShopOrder::STATUS_READY_FOR_PICKUP;
                     $order->save();
 
                     // Tahan dana ke saldo escrow penjual
@@ -197,12 +239,17 @@ class DuitkuPaymentController extends Controller
             'data'   => [
                 'order_number'    => $order->order_number,
                 'order_status'    => $order->status,
+                'shipping_method' => $order->shipping_method,
+                'payment_gateway' => $order->payment->payment_gateway ?? 'DUITKU',
                 'payment_status'  => $order->payment->status ?? 'UNKNOWN',
                 'is_paid'         => in_array($order->status, [
+                    ShopOrder::STATUS_PAID,
                     ShopOrder::STATUS_READY_FOR_PICKUP,
-                    ShopOrder::STATUS_COMPLETED
-                ]),
-                'handshake_pin'   => ((int)$order->buyer_id === (int)$uid) ? $order->handshake_pin : null,
+                    ShopOrder::STATUS_SHIPPED,
+                    ShopOrder::STATUS_DELIVERED,
+                    ShopOrder::STATUS_COMPLETED,
+                ], true),
+                'handshake_pin'   => (! $order->isNationalCourier() && (int) $order->buyer_id === (int) $uid) ? $order->handshake_pin : null,
             ],
         ]);
     }
@@ -238,7 +285,7 @@ class DuitkuPaymentController extends Controller
                 'data'    => [
                     'order_number'  => $order->order_number,
                     'status'        => $order->status,
-                    'handshake_pin' => ((int)$order->buyer_id === (int)$uid) ? $order->handshake_pin : null,
+                    'handshake_pin' => (! $order->isNationalCourier() && (int) $order->buyer_id === (int) $uid) ? $order->handshake_pin : null,
                 ],
             ]);
         }
@@ -286,7 +333,7 @@ class DuitkuPaymentController extends Controller
                 'data'    => [
                     'order_number'  => $order->order_number,
                     'status'        => $nextStatus,
-                    'handshake_pin' => ((int)$order->buyer_id === (int)$uid) ? $order->handshake_pin : null,
+                    'handshake_pin' => (! $order->isNationalCourier() && (int) $order->buyer_id === (int) $uid) ? $order->handshake_pin : null,
                 ],
             ]);
 
