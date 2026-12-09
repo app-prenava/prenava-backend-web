@@ -759,7 +759,7 @@ class ShopOrderController extends Controller
 
             return response()->json([
                 'status'  => 'success',
-                'message' => 'Terima kasih! Pesanan selesai dan dana penjualan Rp ' . number_format($payoutAmount, 0, ',', '.') . ' telah dicairkan ke saldo penjual.',
+                'message' => 'Terima kasih! Pesanan telah dikonfirmasi diterima dan transaksi selesai.',
                 'data'    => [
                     'order_id'        => $lockedOrder->id,
                     'order_number'    => $lockedOrder->order_number,
