@@ -39,9 +39,10 @@ class BidanTriageController extends Controller
             ->all();
 
         $fromConsents = DB::table('appointment_consents')
-            ->where('bidan_id', $bidanId)
+            ->join('appointments', 'appointments.appointment_id', '=', 'appointment_consents.appointment_id')
+            ->where('appointments.bidan_id', $bidanId)
             ->distinct()
-            ->pluck('user_id')
+            ->pluck('appointment_consents.user_id')
             ->map(fn ($id) => (int) $id)
             ->all();
 
