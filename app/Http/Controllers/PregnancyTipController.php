@@ -19,9 +19,30 @@ class PregnancyTipController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = PregnancyTip::with(['category', 'creator'])
-            ->published()
             ->orderBy('order')
             ->orderByDesc('created_at');
+
+        $includeDrafts = false;
+        if ($request->boolean('include_drafts')) {
+            try {
+                [$uid, $role] = AuthToken::assertRoleFresh($request, ['admin', 'bidan']);
+                if ($role === 'admin') {
+                    $includeDrafts = true;
+                } elseif ($role === 'bidan') {
+                    $includeDrafts = true;
+                    $query->where(function ($q) use ($uid) {
+                        $q->where('is_published', true)
+                          ->orWhere('created_by', $uid);
+                    });
+                }
+            } catch (\Throwable $e) {
+                $includeDrafts = false;
+            }
+        }
+
+        if (!$includeDrafts) {
+            $query->published();
+        }
 
         // Filter by category
         if ($request->has('category_id')) {
